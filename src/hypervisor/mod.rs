@@ -1,0 +1,13 @@
+mod model;
+mod driver;
+mod service;
+
+#[cfg(target_os = "linux")]
+mod kvm;
+
+#[cfg(target_os = "windows")]
+mod virtualbox;
+
+pub use model::{HypervisorType, VmState};
+pub use driver::Hypervisor;
+pub use service::detect;

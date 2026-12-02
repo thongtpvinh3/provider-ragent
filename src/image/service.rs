@@ -1,0 +1,69 @@
+use anyhow::{ensure, Result};
+use std::{fs, path::{Path, PathBuf}};
+use super::{checksum, importer, qemu, validation};
+use super::model::{ImageDetails, ImageMetadata, ImportImageRequest};
+use super::repository::ImageRepository;
+
+pub struct ImageService {
+    repository: ImageRepository,
+}
+
+impl ImageService {
+    pub fn open(root: &Path) -> Result<Self> {
+        Ok(Self { repository: ImageRepository::open(root)? })
+    }
+
+    pub fn import(&mut self, request: ImportImageRequest, source: &Path) -> Result<ImageMetadata> {
+        importer::import(&self.repository, request, source)
+    }
+
+    pub fn get(&self, id: &str) -> Result<ImageMetadata> {
+        self.repository.find(id)
+    }
+
+    pub fn list(&self) -> Result<Vec<ImageMetadata>> {
+        self.repository.find_all()
+    }
+
+    pub fn search(&self, keyword: &str) -> Result<Vec<ImageMetadata>> {
+        let keyword = keyword.trim().to_lowercase();
+
+        Ok(self.list()?.into_iter().filter(|image| {
+            image.id.contains(&keyword)
+                || image.details.name.to_lowercase().contains(&keyword)
+                || image.details.os.to_lowercase().contains(&keyword)
+        }).collect())
+    }
+
+    pub fn resolve(&self, id: &str) -> Result<PathBuf> {
+        self.get(id)?;
+        self.repository.resolve(id)
+    }
+
+    pub fn update(&mut self, id: &str, details: ImageDetails) -> Result<ImageMetadata> {
+        validation::validate_details(&details)?;
+
+        let mut metadata = self.get(id)?;
+        metadata.details = details;
+
+        self.repository.save(&self.repository.directory(id)?, &metadata)?;
+        Ok(metadata)
+    }
+
+    pub fn verify(&self, id: &str) -> Result<()> {
+        let metadata = self.get(id)?;
+        let path = self.repository.resolve(id)?;
+
+        ensure!(fs::metadata(&path)?.len() == metadata.file_size_bytes, "Image size mismatch");
+        checksum::verify_sha256(&path, &metadata.sha256)?;
+        validation::validate_qcow2(&path)?;
+        qemu::check(&path)?;
+
+        ensure!(qemu::inspect(&path)? == metadata.virtual_size_bytes, "Virtual size mismatch");
+        Ok(())
+    }
+
+    pub fn delete(&mut self, id: &str) -> Result<()> {
+        self.repository.delete(id)
+    }
+}

@@ -1,0 +1,9 @@
+pub mod compute;
+pub mod host;
+pub mod storage;
+pub mod network;
+pub mod resource;
+pub mod hypervisor;
+pub mod image;
+pub mod cloudinit;
+pub(crate) mod command;

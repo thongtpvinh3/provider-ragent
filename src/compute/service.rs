@@ -1,0 +1,119 @@
+use anyhow::{ensure, Context, Result};
+use std::{fs, fs::{File, OpenOptions}, path::{Path, PathBuf}};
+use uuid::Uuid;
+use crate::{host, resource};
+use crate::hypervisor::{self, Hypervisor, VmState};
+use crate::image::ImageService;
+use crate::resource::{Resources, ResourceStatus};
+use super::config::ResourceConfig;
+use super::model::VirtualMachine;
+use super::repository::VmRepository;
+
+pub struct Agent {
+    root: PathBuf,
+    pub(super) driver: Box<dyn Hypervisor>,
+    pub(super) repository: VmRepository,
+    pub(super) images: ImageService,
+    _lock: File,
+}
+
+impl Agent {
+
+    /* Khởi tạo môi trường hoạt động và các dependency cần thiết cho Agent */
+    pub fn open(root: &Path) -> Result<Self> {
+        Self::open_with_driver(root, hypervisor::detect()?)
+    }
+
+    pub(super) fn open_with_driver(root: &Path, driver: Box<dyn Hypervisor>) -> Result<Self> {
+        let root = std::path::absolute(root)?;
+        fs::create_dir_all(&root)?;
+
+        let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(root.join("agent.lock"))?;
+        fs2::FileExt::try_lock_exclusive(&lock).context("Another Agent is running")?;
+
+        let repository = VmRepository::new(root.join("instances"))?;
+        let images = ImageService::open(&root.join("images"))?;
+
+        Ok(Self { root, driver, repository, images, _lock: lock })
+    }
+
+    /* Lấy đường dẫn thư mục dữ liệu chính của Agent */
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /* Xác định vị trí lưu trữ các base image trên Host. */
+    pub fn images_dir(&self) -> PathBuf {
+        self.root.join("images")
+    }
+
+    /* Truy xuất thông tin đầy đủ của một VM dựa trên UUID */
+    pub fn get(&self, id: Uuid) -> Result<VirtualMachine> {
+        let record = self.repository.find(id)?;
+        let state = self.driver.state(id)?;
+        Ok(VirtualMachine { record, state })
+    }
+
+    /* Lấy danh sách tất cả VM được quản lý bởi Agent cùng trạng thái hoạt động thực tế */
+    pub fn list(&self) -> Result<Vec<VirtualMachine>> {
+        self.repository.find_all()?.into_iter().map(|record| {
+            let state = self.driver.state(record.id)?;
+            Ok(VirtualMachine { record, state })
+        }).collect()
+    }
+
+    /* Tính tổng lượng CPU, RAM và Disk đã cam kết cấp phát cho các VM do Agent quản lý */
+    pub fn reserved(&self, exclude: Option<Uuid>) -> Result<Resources> {
+        resource::sum(self.repository.find_all()?.into_iter()
+            .filter(|vm| Some(vm.id) != exclude)
+            .map(|vm| vm.request.resources))
+    }
+
+    pub fn resource_info(&self) -> Result<ResourceStatus> {
+        let config = ResourceConfig::load(self.root())?;
+        let host = host::info(&self.root.join("instances"))?;
+        resource::info(config.capacity(&host)?, self.reserved(None)?, &config.policy)
+    }
+
+    pub(super) fn check_resources(&self, requested: Resources, exclude: Option<Uuid>) -> Result<()> {
+        let config = ResourceConfig::load(self.root())?;
+        let host = host::info(&self.root.join("instances"))?;
+        resource::check(config.capacity(&host)?, self.reserved(exclude)?, requested, &config.policy)
+    }
+
+    /* Thay đổi lượng vCPU và RAM được cấp phát cho VM */
+    pub fn update(&mut self, id: Uuid, vcpus: u32, memory_mib: u64) -> Result<VirtualMachine> {
+        let mut record = self.repository.find(id)?;
+        ensure!(record.provisioning_complete, "VM provisioning incomplete");
+        ensure!(self.driver.state(id)? == VmState::Stopped, "VM must be stopped");
+
+        let previous = record.request.resources;
+        let resources = Resources { vcpus, memory_mib, disk_gib: previous.disk_gib };
+
+        self.check_resources(resources, Some(id))?;
+        self.driver.resize(id, resources)?;
+        record.request.resources = resources;
+
+        if let Err(error) = self.repository.save(&record) {
+            return match self.driver.resize(id, previous) {
+                Ok(()) => Err(error.context("Metadata save failed; resize rolled back")),
+                Err(rollback) => Err(error.context(format!("Resize rollback failed: {rollback:#}; inspect VM {id}"))),
+            };
+        }
+
+        self.get(id)
+    }
+
+    /* Xóa VM khỏi Hypervisor và giải phóng dữ liệu cục bộ liên quan đến VM */
+    pub fn delete(&mut self, id: Uuid) -> Result<()> {
+        self.repository.find(id)?;
+
+        match self.driver.state(id)? {
+            VmState::Stopped => self.driver.delete(id)?,
+            VmState::Missing => (),
+            _ => anyhow::bail!("VM must be stopped before deletion"),
+        }
+
+        self.repository.delete(id)
+    }
+}

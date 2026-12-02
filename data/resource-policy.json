@@ -1,0 +1,10 @@
+{
+  "storage_pool_gib": 100,
+  "policy": {
+    "cpu_overcommit": 1,
+    "reserved_logical_cpus": 0,
+    "reserved_memory_mib": 1024,
+    "reserved_disk_gib": 5,
+    "min_memory_mib": 512
+  }
+}
