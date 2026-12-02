@@ -75,10 +75,16 @@ impl Agent {
         resource::info(config.capacity(&host)?, self.reserved(None)?, &config.policy)
     }
 
-    pub(super) fn check_resources(&self, requested: Resources, exclude: Option<Uuid>) -> Result<()> {
+    pub(crate) fn check_resources(&self, requested: Resources, exclude: Option<Uuid>) -> Result<()> {
         let config = ResourceConfig::load(self.root())?;
         let host = host::info(&self.root.join("instances"))?;
-        resource::check(config.capacity(&host)?, self.reserved(exclude)?, requested, &config.policy)
+
+        resource::check(
+            config.capacity(&host)?,
+            self.reserved(exclude)?,
+            requested,
+            &config.policy,
+        )
     }
 
     /* Thay đổi lượng vCPU và RAM được cấp phát cho VM */
@@ -115,5 +121,13 @@ impl Agent {
         }
 
         self.repository.delete(id)
+    }
+
+    pub(crate) fn driver(&self) -> &dyn Hypervisor {
+        self.driver.as_ref()
+    }
+
+    pub(crate) fn repository(&self) -> &VmRepository {
+        &self.repository
     }
 }

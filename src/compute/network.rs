@@ -16,19 +16,20 @@ impl Agent {
         network::tcp_endpoints(self.driver.as_ref(), id, guest_port)
     }
 
-    pub(super) fn check_forward_port(&self, exclude: Option<Uuid>, rule: &PortForwardRule) -> Result<()> {
+    pub(crate) fn check_forward_port(&self, exclude: Option<Uuid>, rule: &PortForwardRule) -> Result<()> {
         for record in self.repository.find_all()? {
             if Some(record.id) == exclude || self.driver.state(record.id)? == VmState::Missing {
                 continue;
             }
-
             let rules = self.driver.port_forwards(record.id)?;
-
-            ensure!(!rules.iter().any(|other| other.host_ip == rule.host_ip && other.host_port == rule.host_port), "Host port already configured for VM {}", record.id);
+            ensure!(!rules.iter().any(|other| {
+            other.host_ip == rule.host_ip && other.host_port == rule.host_port
+        }), "Host port already configured for VM {}", record.id);
         }
 
         let address = SocketAddrV4::new(rule.host_ip, rule.host_port);
         TcpListener::bind(address).with_context(|| format!("Host endpoint {address} is unavailable"))?;
+
         Ok(())
     }
 

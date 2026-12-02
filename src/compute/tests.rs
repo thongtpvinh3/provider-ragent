@@ -57,7 +57,7 @@ impl Hypervisor for MockDriver {
     }
 }
 
-fn setup(state: VmState, complete: bool) -> (tempfile::TempDir, Agent, Uuid) {
+pub(crate) fn setup(state: VmState, complete: bool) -> (tempfile::TempDir, Agent, Uuid) {
     let temp = tempfile::tempdir().unwrap();
     let agent = Agent::open_with_driver(temp.path(), Box::new(MockDriver(Mutex::new(state)))).unwrap();
 
@@ -110,24 +110,6 @@ fn test_incomplete_vm() {
 fn test_delete_running_vm() {
     let (_temp, mut agent, id) = setup(VmState::Running, true);
     assert!(agent.delete(id).is_err());
-}
-
-#[test]
-fn test_rollback() {
-    let (_temp, agent, id) = setup(VmState::Stopped, false);
-
-    agent.rollback_provisioning(id, true).unwrap();
-
-    assert!(agent.list().unwrap().is_empty());
-    assert_eq!(agent.reserved(None).unwrap(), Resources::default());
-}
-
-#[test]
-fn test_rollback_active_vm() {
-    let (_temp, agent, id) = setup(VmState::Running, false);
-
-    assert!(agent.rollback_provisioning(id, true).is_err());
-    assert!(agent.get(id).is_ok());
 }
 
 #[test]

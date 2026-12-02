@@ -3,7 +3,7 @@ use std::{fs, io::Write, path::PathBuf};
 use uuid::Uuid;
 use super::model::VmRecord;
 
-pub(super) struct VmRepository {
+pub(crate) struct VmRepository {
     root: PathBuf,
 }
 

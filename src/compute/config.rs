@@ -23,7 +23,15 @@ impl ResourceConfig {
     }
 
     pub fn capacity(&self, host: &HostInfo) -> Result<HostCapacity> {
-        ensure!(storage::gib_to_bytes(self.storage_pool_gib)? <= host.disk_total_bytes, "Storage pool exceeds filesystem capacity");
+        let requested = storage::gib_to_bytes(self.storage_pool_gib)?;
+        let total_gib = host.disk_total_bytes as f64 / 1024f64.powi(3);
+
+        ensure!(
+            requested <= host.disk_total_bytes,
+            "Storage pool exceeds filesystem capacity: configured {} GiB, total {:.2} GiB",
+            self.storage_pool_gib,
+            total_gib
+        );
 
         Ok(HostCapacity {
             logical_cpus: host.cpu_cores,

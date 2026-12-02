@@ -2,6 +2,7 @@ use anyhow::{ensure, Result};
 use std::path::Path;
 use crate::image::{ImageDetails, ImageMetadata, ImportImageRequest};
 use super::service::Agent;
+use std::path::PathBuf;
 
 impl Agent {
     pub fn import_image(&mut self, request: ImportImageRequest, source: &Path) -> Result<ImageMetadata> {
@@ -31,5 +32,9 @@ impl Agent {
     pub fn delete_image(&mut self, id: &str) -> Result<()> {
         ensure!(!self.repository.find_all()?.iter().any(|vm| vm.request.image == id), "Image is referenced by a VM");
         self.images.delete(id)
+    }
+
+    pub(crate) fn resolve_image(&self, id: &str) -> Result<PathBuf> {
+        self.images.resolve(id)
     }
 }

@@ -1,3 +1,5 @@
+mod bootstrap;
+
 use anyhow::{bail, Context, Result};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{env, fs, net::SocketAddr, path::{Path, PathBuf}, time::Duration};
@@ -5,6 +7,7 @@ use uuid::Uuid;
 use provider_ragent::{compute::{Agent, CreateVmRequest}, host, hypervisor};
 use provider_ragent::image::{ImageDetails, ImportImageRequest};
 use provider_ragent::network::{self, PortForwardRule};
+use provider_ragent::provisioning;
 
 fn print(value: impl Serialize) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&value)?);
@@ -26,6 +29,12 @@ fn main() -> Result<()> {
         println!("vm create REQUEST_JSON | list | get ID | start ID | stop ID | delete ID | update ID CPU MEMORY_MIB");
         println!("vm network ID | endpoint ID PORT | check ID PORT | forward add ID RULE_JSON | forward remove ID NAME");
         return Ok(());
+    }
+
+    let dependencies = unsafe { bootstrap::init()? };
+
+    if args.as_slice() == ["doctor"] {
+        return print(dependencies);
     }
 
     let root = env::var_os("AGENT_DATA_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("data"));
@@ -64,7 +73,7 @@ fn main() -> Result<()> {
 
         ["vm", "create", file] => {
             let request: CreateVmRequest = read_json(file)?;
-            print(agent.create(request)?)
+            print(provisioning::create(&mut agent, request)?)
         }
 
         ["vm", "list"] => print(agent.list()?),

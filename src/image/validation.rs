@@ -63,3 +63,56 @@ pub(super) fn validate_qcow2(path: &Path) -> Result<()> {
 
     Ok(())
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SourceFormat {
+    Qcow2,
+    Vdi,
+}
+
+impl SourceFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Qcow2 => "qcow2",
+            Self::Vdi => "vdi",
+        }
+    }
+}
+
+pub(super) fn detect_format(path: &Path) -> Result<SourceFormat> {
+    let mut file = File::open(path)?;
+    let mut header = [0u8; 80];
+
+    file.read_exact(&mut header)?;
+
+    if &header[..4] == b"QFI\xfb" {
+        validate_qcow2(path)?;
+        return Ok(SourceFormat::Qcow2);
+    }
+
+    let signature = u32::from_le_bytes(header[64..68].try_into()?);
+
+    if signature == 0xbeda107f {
+        validate_vdi(path)?;
+        return Ok(SourceFormat::Vdi);
+    }
+
+    anyhow::bail!("Unsupported image format: {}", path.display())
+}
+
+pub(super) fn validate_vdi(path: &Path) -> Result<()> {
+    let mut file = File::open(path)?;
+    let mut header = [0u8; 80];
+
+    file.read_exact(&mut header)?;
+
+    let signature = u32::from_le_bytes(header[64..68].try_into()?);
+    let version = u32::from_le_bytes(header[68..72].try_into()?);
+    let image_type = u32::from_le_bytes(header[76..80].try_into()?);
+
+    ensure!(signature == 0xbeda107f, "Invalid VDI signature");
+    ensure!(version == 0x00010001, "Unsupported VDI version");
+    ensure!(matches!(image_type, 1 | 2), "Only standalone dynamic or fixed VDI images are supported");
+
+    Ok(())
+}

@@ -1,0 +1,74 @@
+use anyhow::{ensure, Result};
+use std::path::PathBuf;
+use uuid::Uuid;
+use crate::{cloudinit, network, storage};
+use crate::cloudinit::{CloudInitConfig, GuestOs};
+use crate::compute::{Agent, CreateVmRequest};
+use crate::hypervisor::{HypervisorType, VmState};
+use crate::storage::DiskFormat;
+
+pub(super) struct PreparedConfig {
+    pub cloudinit: CloudInitConfig,
+    pub source: PathBuf,
+    pub format: DiskFormat,
+}
+
+pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest) -> Result<PreparedConfig> {
+    let image = agent.get_image(&request.image)?;
+    let driver = agent.driver();
+
+    let mut config = CloudInitConfig::new(id, request.name.clone(), request.ssh_public_key.clone());
+
+    config.guest_os = match image.details.os.to_ascii_lowercase().as_str() {
+        "ubuntu" => GuestOs::Ubuntu,
+        "debian" => GuestOs::Debian,
+        _ => anyhow::bail!("Unsupported Guest OS: {}", image.details.os),
+    };
+
+    config.packages = request.packages.clone();
+
+    cloudinit::validate(&config)?;
+
+    ensure!(image.details.architecture == "x86_64", "Unsupported image architecture");
+    ensure!(storage::gib_to_bytes(request.resources.disk_gib)? >= image.virtual_size_bytes, "Requested disk is smaller than image");
+
+    agent.check_resources(request.resources, None)?;
+
+    let format = driver.disk_format();
+    let available = fs2::available_space(&agent.root().join("instances"))?;
+
+    storage::check_space(available, request.resources.disk_gib, format)?;
+
+    driver.check()?;
+    validate_network(agent, request)?;
+
+    agent.verify_image(&request.image)?;
+
+    ensure!(driver.state(id)? == VmState::Missing, "VM UUID collision");
+
+    Ok(PreparedConfig {
+        cloudinit: config,
+        source: agent.resolve_image(&request.image)?,
+        format,
+    })
+}
+
+fn validate_network(agent: &Agent, request: &CreateVmRequest) -> Result<()> {
+    if request.port_forwards.is_empty() {
+        return Ok(());
+    }
+
+    ensure!(agent.driver().kind() == HypervisorType::VirtualBox, "Port forwarding is supported only on VirtualBox");
+
+    for (index, rule) in request.port_forwards.iter().enumerate() {
+        network::validate_rule(rule)?;
+
+        ensure!(!request.port_forwards[..index].iter().any(|other| {
+            other.name == rule.name || (other.host_ip == rule.host_ip && other.host_port == rule.host_port)
+        }), "Duplicate forwarding rule");
+
+        agent.check_forward_port(None, rule)?;
+    }
+
+    Ok(())
+}

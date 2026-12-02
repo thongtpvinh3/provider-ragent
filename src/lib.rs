@@ -6,4 +6,6 @@ pub mod resource;
 pub mod hypervisor;
 pub mod image;
 pub mod cloudinit;
+pub mod provisioning;
+
 pub(crate) mod command;
