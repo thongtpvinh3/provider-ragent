@@ -36,3 +36,22 @@ pub struct ImageMetadata {
     pub sha256: String,
     pub created_at: u64, // Thời điểm import theo Unix Timestamp, đơn vị giây
 }
+
+/* Metadata nhận từ File Server */
+#[derive(Debug, Deserialize)]
+pub(super) struct RemoteImage {
+    pub id: String,
+    #[serde(flatten)]
+    pub details: ImageDetails,
+    pub file: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+}
+
+/* 	Kết quả đồng bộ */
+#[derive(Debug, Default, Serialize)]
+pub struct SyncReport {
+    pub imported: Vec<String>,
+    pub skipped: Vec<String>,
+    pub errors: Vec<String>,
+}

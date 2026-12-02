@@ -1,11 +1,11 @@
 mod bootstrap;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::{de::DeserializeOwned, Serialize};
-use std::{env, fs, net::SocketAddr, path::{Path, PathBuf}, time::Duration};
+use std::{env, fs, net::SocketAddr, path::PathBuf, time::Duration};
 use uuid::Uuid;
 use provider_ragent::{compute::{Agent, CreateVmRequest}, host, hypervisor};
-use provider_ragent::image::{ImageDetails, ImportImageRequest};
+use provider_ragent::image::ImageDetails;
 use provider_ragent::network::{self, PortForwardRule};
 use provider_ragent::provisioning;
 
@@ -16,7 +16,9 @@ fn print(value: impl Serialize) -> Result<()> {
 
 fn read_json<T: DeserializeOwned>(file: &str) -> Result<T> {
     let bytes = fs::read(file).with_context(|| format!("Cannot read {file}"))?;
-    serde_json::from_slice(&bytes).with_context(|| format!("Invalid JSON in {file}"))
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+
+    serde_json::from_slice(bytes).with_context(|| format!("Invalid JSON in {file}"))
 }
 
 fn main() -> Result<()> {
@@ -24,20 +26,24 @@ fn main() -> Result<()> {
     let args: Vec<&str> = arguments.iter().map(String::as_str).collect();
 
     if matches!(args.as_slice(), [] | ["--help"] | ["help"]) {
-        println!("host | hypervisor check | resource");
-        println!("image list | get ID | search KEYWORD | import REQUEST_JSON SOURCE | update ID DETAILS_JSON | verify ID | delete ID");
+        println!("doctor | host | hypervisor check | resource");
+        println!("image sync | list | get ID | search KEYWORD | update ID DETAILS_JSON | verify ID | delete ID");
         println!("vm create REQUEST_JSON | list | get ID | start ID | stop ID | delete ID | update ID CPU MEMORY_MIB");
         println!("vm network ID | endpoint ID PORT | check ID PORT | forward add ID RULE_JSON | forward remove ID NAME");
+
         return Ok(());
     }
 
-    let dependencies = unsafe { bootstrap::init()? };
+    let (dependencies, image_server) = unsafe { bootstrap::init()? };
 
     if args.as_slice() == ["doctor"] {
         return print(dependencies);
     }
 
-    let root = env::var_os("AGENT_DATA_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("data"));
+    let root = env::var_os("AGENT_DATA_DIR")
+        .map(PathBuf::from)
+        .context("Agent data directory is not initialized")?;
+
     let mut agent = Agent::open(&root)?;
 
     match args.as_slice() {
@@ -51,16 +57,25 @@ fn main() -> Result<()> {
 
         ["resource"] => print(agent.resource_info()?),
 
+        ["image", "sync"] => {
+            let server = image_server.as_deref()
+                .context("Image server is not configured")?;
+
+            let report = agent.sync_images(server)?;
+            let success = report.errors.is_empty();
+
+            print(report)?;
+
+            ensure!(success, "Image synchronization completed with errors");
+
+            Ok(())
+        }
+
         ["image", "list"] => print(agent.list_images()?),
 
         ["image", "get", id] => print(agent.get_image(id)?),
 
         ["image", "search", keyword] => print(agent.search_images(keyword)?),
-
-        ["image", "import", file, source] => {
-            let request: ImportImageRequest = read_json(file)?;
-            print(agent.import_image(request, Path::new(source))?)
-        }
 
         ["image", "update", id, file] => {
             let details: ImageDetails = read_json(file)?;

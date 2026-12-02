@@ -9,6 +9,7 @@ struct Config {
     vbox_manage: Option<PathBuf>,
     qemu_img: Option<PathBuf>,
     iso_generator: Option<PathBuf>,
+    image_server: Option<String>,
 }
 
 /* 	Đọc file agent.json */
@@ -149,33 +150,40 @@ fn prepare_data_dir(configured: Option<PathBuf>, directory: &Path) -> Result<Pat
     fs::create_dir_all(&root)
         .with_context(|| format!("Cannot create {}", root.display()))?;
 
-    for name in ["images", "instances", "imports"] {
+    for name in ["images", "instances"] {
         let path = root.join(name);
-        fs::create_dir_all(&path)
-            .with_context(|| format!("Cannot create {}", path.display()))?;
+        fs::create_dir_all(&path).with_context(|| format!("Cannot create {}", path.display()))?;
     }
 
     Ok(root)
 }
 
-pub(super) unsafe fn init() -> Result<BTreeMap<&'static str, PathBuf>> {
+pub(super) unsafe fn init() -> Result<(BTreeMap<&'static str, PathBuf>, Option<String>)> {
     ensure!(cfg!(any(target_os = "linux", target_os = "windows")), "Unsupported operating system");
-
     let (config, directory) = load_config()?;
-
     let tools = [
-        ("VBOX_MANAGE_PATH", "VBoxManage.exe", config.vbox_manage),
-        ("QEMU_IMG_PATH", if cfg!(windows) { "qemu-img.exe" } else { "qemu-img" }, config.qemu_img),
-        ("CLOUDINIT_ISO_TOOL", if cfg!(windows) { "oscdimg.exe" } else { "genisoimage" }, config.iso_generator),
+        (
+            "VBOX_MANAGE_PATH",
+            "VBoxManage.exe",
+            config.vbox_manage,
+        ),
+        (
+            "QEMU_IMG_PATH",
+            if cfg!(windows) { "qemu-img.exe" } else { "qemu-img" },
+            config.qemu_img,
+        ),
+        (
+            "CLOUDINIT_ISO_TOOL",
+            if cfg!(windows) { "oscdimg.exe" } else { "genisoimage" },
+            config.iso_generator,
+        ),
     ];
 
     let mut environment = BTreeMap::new();
-
     for (variable, name, configured) in tools {
         if variable == "VBOX_MANAGE_PATH" && !cfg!(windows) {
             continue;
         }
-
         environment.insert(variable, resolve(name, variable, configured, &directory)?);
     }
 
@@ -187,6 +195,5 @@ pub(super) unsafe fn init() -> Result<BTreeMap<&'static str, PathBuf>> {
             env::set_var(variable, path);
         }
     }
-
-    Ok(environment)
+    Ok((environment, config.image_server))
 }

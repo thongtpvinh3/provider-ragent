@@ -1,12 +1,12 @@
 use anyhow::{ensure, Result};
-use std::path::Path;
-use crate::image::{ImageDetails, ImageMetadata, ImportImageRequest};
-use super::service::Agent;
 use std::path::PathBuf;
+use crate::image::{ImageDetails, ImageMetadata, SyncReport};
+use super::service::Agent;
 
 impl Agent {
-    pub fn import_image(&mut self, request: ImportImageRequest, source: &Path) -> Result<ImageMetadata> {
-        self.images.import(request, source)
+    
+    pub fn sync_images(&mut self, server: &str) -> Result<SyncReport> {
+        self.images.sync(server)
     }
 
     pub fn get_image(&self, id: &str) -> Result<ImageMetadata> {

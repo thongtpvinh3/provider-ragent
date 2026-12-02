@@ -1,7 +1,7 @@
 use anyhow::{ensure, Result};
 use std::{fs, path::{Path, PathBuf}};
-use super::{checksum, importer, qemu, validation};
-use super::model::{ImageDetails, ImageMetadata, ImportImageRequest};
+use super::{checksum, importer, qemu, validation, sync};
+use super::model::{ImageDetails, ImageMetadata, ImportImageRequest, SyncReport};
 use super::repository::ImageRepository;
 
 pub struct ImageService {
@@ -65,5 +65,10 @@ impl ImageService {
 
     pub fn delete(&mut self, id: &str) -> Result<()> {
         self.repository.delete(id)
+    }
+
+    pub fn sync(&mut self, server: &str) -> Result<SyncReport> {
+        let directory = self.repository.root().to_path_buf();
+        sync::synchronize(self, &directory, server)
     }
 }
