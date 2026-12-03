@@ -3,5 +3,6 @@
   "vbox_manage": null,
   "qemu_img": null,
   "iso_generator": null,
-  "image_server": "http://localhost:8999/"
+  "image_server": "http://localhost:8999/",
+  "control_plane_url": "http://127.0.0.1:8080"
 }

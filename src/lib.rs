@@ -7,5 +7,6 @@ pub mod hypervisor;
 pub mod image;
 pub mod cloudinit;
 pub mod provisioning;
+pub mod cockpit_registration;
 
 pub(crate) mod command;

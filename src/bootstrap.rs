@@ -10,6 +10,7 @@ struct Config {
     qemu_img: Option<PathBuf>,
     iso_generator: Option<PathBuf>,
     image_server: Option<String>,
+    control_plane_url: Option<String>,
 }
 
 /* 	Đọc file agent.json */
@@ -156,6 +157,13 @@ fn prepare_data_dir(configured: Option<PathBuf>, directory: &Path) -> Result<Pat
     }
 
     Ok(root)
+}
+
+pub(super) fn control_plane_url() -> Result<String> {
+    let (config, _) = load_config()?;
+    let server = config.control_plane_url.context("Missing control_plane_url in agent.json")?;
+    ensure!(!server.trim().is_empty(), "Invalid Control Plane URL");
+    Ok(server.trim().to_string())
 }
 
 pub(super) unsafe fn init() -> Result<(BTreeMap<&'static str, PathBuf>, Option<String>)> {

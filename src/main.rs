@@ -8,6 +8,7 @@ use provider_ragent::{compute::{Agent, CreateVmRequest}, host, hypervisor};
 use provider_ragent::image::ImageDetails;
 use provider_ragent::network::{self, PortForwardRule};
 use provider_ragent::provisioning;
+use provider_ragent::cockpit_registration;
 
 fn print(value: impl Serialize) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&value)?);
@@ -30,6 +31,7 @@ fn main() -> Result<()> {
         println!("image sync | list | get ID | search KEYWORD | update ID DETAILS_JSON | verify ID | delete ID");
         println!("vm create REQUEST_JSON | list | get ID | start ID | stop ID | delete ID | update ID CPU MEMORY_MIB");
         println!("vm network ID | endpoint ID PORT | check ID PORT | forward add ID RULE_JSON | forward remove ID NAME");
+        println!("register | run");
 
         return Ok(());
     }
@@ -42,7 +44,11 @@ fn main() -> Result<()> {
 
     let root = env::var_os("AGENT_DATA_DIR")
         .map(PathBuf::from)
-        .context("Agent data directory is not initialized")?;
+        .unwrap_or_else(|| PathBuf::from("data"));
+
+    if args.as_slice() == ["run"] {
+        return cockpit_registration::run_heartbeat(&root);
+    }
 
     let mut agent = Agent::open(&root)?;
 
@@ -130,6 +136,13 @@ fn main() -> Result<()> {
 
         ["vm", "forward", "remove", id, name] => {
             agent.remove_port_forward(Uuid::parse_str(id)?, name)
+        }
+
+        ["register"] => {
+            let server = bootstrap::control_plane_url()?;
+            let token = env::var("COCKPIT_ENROLLMENT_TOKEN").context("Missing COCKPIT_ENROLLMENT_TOKEN")?;
+            let id = cockpit_registration::register(&agent, &server, &token)?;
+            print(serde_json::json!({"registered": true, "provider_id": id}))
         }
 
         _ => bail!("Invalid command. Use --help"),
