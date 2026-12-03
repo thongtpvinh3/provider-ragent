@@ -11,6 +11,8 @@ struct Config {
     iso_generator: Option<PathBuf>,
     image_server: Option<String>,
     control_plane_url: Option<String>,
+    prometheus_url: Option<String>,
+    monitoring_provider_id: Option<uuid::Uuid>,
 }
 
 /* 	Đọc file agent.json */
@@ -204,4 +206,18 @@ pub(super) unsafe fn init() -> Result<(BTreeMap<&'static str, PathBuf>, Option<S
         }
     }
     Ok((environment, config.image_server))
+}
+
+pub(super) fn prometheus_url() -> Result<String> {
+    let (config, _) = load_config()?;
+    let server = config.prometheus_url.context("Missing prometheus_url in agent.json")?;
+    ensure!(!server.trim().is_empty(), "Invalid Prometheus URL");
+    Ok(server.trim().to_string())
+}
+
+pub(super) fn monitoring_provider_id() -> Result<uuid::Uuid> {
+    let (config, _) = load_config()?;
+    let id = config.monitoring_provider_id.context("Missing monitoring_provider_id")?;
+    ensure!(!id.is_nil(), "Invalid monitoring Provider ID");
+    Ok(id)
 }

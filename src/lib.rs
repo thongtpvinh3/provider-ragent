@@ -8,5 +8,6 @@ pub mod image;
 pub mod cloudinit;
 pub mod provisioning;
 pub mod cockpit_registration;
+pub mod monitoring;
 
 pub(crate) mod command;

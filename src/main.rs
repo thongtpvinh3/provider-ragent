@@ -9,6 +9,7 @@ use provider_ragent::image::ImageDetails;
 use provider_ragent::network::{self, PortForwardRule};
 use provider_ragent::provisioning;
 use provider_ragent::cockpit_registration;
+use provider_ragent::monitoring;
 
 fn print(value: impl Serialize) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&value)?);
@@ -31,7 +32,7 @@ fn main() -> Result<()> {
         println!("image sync | list | get ID | search KEYWORD | update ID DETAILS_JSON | verify ID | delete ID");
         println!("vm create REQUEST_JSON | list | get ID | start ID | stop ID | delete ID | update ID CPU MEMORY_MIB");
         println!("vm network ID | endpoint ID PORT | check ID PORT | forward add ID RULE_JSON | forward remove ID NAME");
-        println!("register | run");
+        println!("register | run | metrics");
 
         return Ok(());
     }
@@ -46,8 +47,38 @@ fn main() -> Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("data"));
 
-    if args.as_slice() == ["run"] {
-        return cockpit_registration::run_heartbeat(&root);
+    // if args.as_slice() == ["metrics"] {
+    //     let server = bootstrap::prometheus_url()?;
+    //     let token = env::var("COCKPIT_METRICS_TOKEN").ok();
+    //     let worker = monitoring::start(&root, &server, token)?;
+    //
+    //     return worker.join().map_err(|_| anyhow::anyhow!("Monitoring thread failed"));
+    // }
+    //
+    // if args.as_slice() == ["run"] {
+    //     let token = env::var("COCKPIT_METRICS_TOKEN").ok();
+    //     let _monitoring = match bootstrap::prometheus_url()
+    //         .and_then(|server| monitoring::start(&root, &server, token)) {
+    //         Ok(worker) => Some(worker),
+    //         Err(error) => {
+    //             eprintln!("Cannot start monitoring: {error}");
+    //             None
+    //         }
+    //     };
+    //     return cockpit_registration::run_heartbeat(&root);
+    // }
+
+    if args.as_slice() == ["register"] {
+        anyhow::bail!("Cockpit registration is temporarily disabled");
+    }
+
+    if args.as_slice() == ["run"] || args.as_slice() == ["metrics"] {
+        let id = bootstrap::monitoring_provider_id()?;
+        let server = bootstrap::prometheus_url()?;
+        let token = env::var("COCKPIT_METRICS_TOKEN").ok();
+        let worker = monitoring::start(&root, id, &server, token)?;
+
+        return worker.join().map_err(|_| anyhow::anyhow!("Monitoring thread failed"));
     }
 
     let mut agent = Agent::open(&root)?;
