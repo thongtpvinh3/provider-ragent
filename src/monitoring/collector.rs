@@ -1,10 +1,11 @@
 use anyhow::Result;
 use sysinfo::{Networks, System};
 use uuid::Uuid;
-use crate::{compute::Agent, host, hypervisor};
-use crate::hypervisor::VmState;
-use super::model::{Batch, WriteRequest};
+use crate::{compute::Inventory, host, hypervisor};
 use crate::bootstrap::Runtime;
+use crate::host::HostInfo;
+use crate::hypervisor::{Hypervisor, VmState};
+use super::model::{Batch, WriteRequest};
 
 const MIB: f64 = 1048576.0;
 const GIB: f64 = 1073741824.0;
@@ -39,25 +40,30 @@ pub(super) fn collect(runtime: &Runtime, provider_id: Uuid, timestamp: i64, syst
         batch.add_with_labels("cockpit_host_network_transmit_bytes_total", data.total_transmitted() as f64, &[("interface", name.as_str())]);
     }
 
-    let healthy = hypervisor::detect_with_tools(&runtime.tools).and_then(|driver| driver.check()).is_ok();
-    batch.add("cockpit_hypervisor_up", if healthy { 1.0 } else { 0.0 });
+    let driver = hypervisor::detect_with_tools(&runtime.tools).and_then(|driver| {
+        driver.check()?;
+        Ok(driver)
+    });
 
-    match collect_inventory(runtime, &mut batch) {
+    batch.add("cockpit_hypervisor_up", if driver.is_ok() { 1.0 } else { 0.0 });
+
+    match driver.and_then(|driver| collect_inventory(runtime, &info, driver.as_ref(), &mut batch)) {
         Ok(()) => batch.add("cockpit_agent_inventory_up", 1.0),
         Err(error) => {
             batch.add("cockpit_agent_inventory_up", 0.0);
-            eprintln!("Cannot collect inventory: {error}");
+            eprintln!("Cannot collect inventory: {error:#}");
         }
     }
 
     Ok(batch.finish())
 }
 
-fn collect_inventory(runtime: &Runtime, batch: &mut Batch) -> Result<()> {
-    let agent = Agent::open(runtime)?;
-    let resources = agent.resource_info()?;
-    let instances = agent.list()?;
-    let images = agent.list_images()?;
+fn collect_inventory(runtime: &Runtime, host: &HostInfo, driver: &dyn Hypervisor, batch: &mut Batch) -> Result<()> {
+    let config = runtime.config.resource()?;
+    let inventory = Inventory::read(&runtime.data_dir, driver, config.capacity(host)?, &config.policy)?;
+
+    let resources = inventory.resources;
+    let instances = inventory.instances;
 
     batch.add("cockpit_provider_storage_pool_bytes", resources.capacity.disk_gib as f64 * GIB);
 
@@ -78,7 +84,7 @@ fn collect_inventory(runtime: &Runtime, batch: &mut Batch) -> Result<()> {
     batch.add("cockpit_provider_vm_missing_count", instances.iter().filter(|vm| vm.state == VmState::Missing).count() as f64);
     batch.add("cockpit_provider_vm_other_count", instances.iter().filter(|vm| vm.state == VmState::Other).count() as f64);
     batch.add("cockpit_provider_vm_incomplete_count", instances.iter().filter(|vm| !vm.record.provisioning_complete).count() as f64);
-    batch.add("cockpit_provider_image_count", images.len() as f64);
+    batch.add("cockpit_provider_image_count", inventory.image_count as f64);
 
     Ok(())
 }

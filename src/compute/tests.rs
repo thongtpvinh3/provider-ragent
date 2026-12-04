@@ -7,6 +7,9 @@ use crate::storage::DiskFormat;
 use super::{Agent, CreateVmRequest, VmRecord};
 use std::time::Duration;
 use super::lifecycle::wait_for_state;
+use std::fs;
+use crate::resource::{HostCapacity, ResourcePolicy};
+use super::Inventory;
 
 struct MockDriver(Mutex<VmState>);
 
@@ -210,4 +213,107 @@ fn test_delete_unknown_vm() {
 
     assert!(agent.delete(id).is_err());
     assert!(agent.repository().find(id).is_ok());
+}
+
+fn read_inventory(agent: &Agent) -> Result<Inventory> {
+    let capacity = HostCapacity {
+        logical_cpus: 16,
+        memory_mib: 16384,
+        disk_gib: 100,
+    };
+
+    Inventory::read(agent.root(), agent.driver(), capacity, &ResourcePolicy::default())
+}
+
+#[test]
+fn test_inventory_with_agent_locked() {
+    let (_temp, agent, id) = setup(VmState::Running, true);
+
+    let inventory = read_inventory(&agent).unwrap();
+
+    assert_eq!(inventory.instances.len(), 1);
+    assert_eq!(inventory.instances[0].record.id, id);
+    assert_eq!(inventory.instances[0].state, VmState::Running);
+    assert_eq!(inventory.resources.allocated.vcpus, 2);
+    assert_eq!(inventory.resources.allocated.memory_mib, 1024);
+    assert_eq!(inventory.resources.allocated.disk_gib, 10);
+}
+
+#[test]
+fn test_inventory_incomplete_vm() {
+    let (_temp, agent, id) = setup(VmState::Missing, false);
+
+    let inventory = read_inventory(&agent).unwrap();
+
+    assert_eq!(inventory.instances.len(), 1);
+    assert_eq!(inventory.instances[0].record.id, id);
+    assert!(!inventory.instances[0].record.provisioning_complete);
+    assert_eq!(inventory.resources.allocated.vcpus, 2);
+    assert_eq!(inventory.resources.allocated.memory_mib, 1024);
+    assert_eq!(inventory.resources.allocated.disk_gib, 10);
+}
+
+#[test]
+fn test_inventory_missing_metadata() {
+    let (_temp, agent, id) = setup(VmState::Missing, false);
+    fs::remove_file(agent.repository().directory(id).join("record.json")).unwrap();
+    assert!(read_inventory(&agent).is_err());
+}
+
+#[test]
+fn test_inventory_invalid_metadata() {
+    let (_temp, agent, id) = setup(VmState::Stopped, true);
+    fs::write(agent.repository().directory(id).join("record.json"), "invalid json").unwrap();
+    assert!(read_inventory(&agent).is_err());
+}
+
+#[test]
+fn test_inventory_after_delete() {
+    let (_temp, mut agent, id) = setup(VmState::Stopped, true);
+    let before = read_inventory(&agent).unwrap();
+
+    assert_eq!(before.instances.len(), 1);
+    assert_eq!(before.resources.allocated.vcpus, 2);
+
+    agent.delete(id).unwrap();
+    let after = read_inventory(&agent).unwrap();
+
+    assert!(after.instances.is_empty());
+    assert_eq!(after.resources.allocated, Resources::default());
+}
+
+#[test]
+fn test_inventory_without_lock_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+
+    fs::create_dir(root.join("instances")).unwrap();
+    fs::create_dir(root.join("images")).unwrap();
+
+    let driver = MockDriver(Mutex::new(VmState::Missing));
+
+    let capacity = HostCapacity {
+        logical_cpus: 16,
+        memory_mib: 16384,
+        disk_gib: 100,
+    };
+
+    let inventory = Inventory::read(root, &driver, capacity, &ResourcePolicy::default()).unwrap();
+
+    assert!(inventory.instances.is_empty());
+    assert_eq!(inventory.image_count, 0);
+    assert!(!root.join("agent.lock").exists());
+    assert!(!root.join("images").join("repository.lock").exists());
+}
+
+#[test]
+fn test_inventory_invalid_image() {
+    let (_temp, agent, _) = setup(VmState::Stopped, true);
+    let dir = agent.images_dir().join("ubuntu-24");
+
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("image.qcow2"), b"test").unwrap();
+    fs::write(dir.join("metadata.json"), "invalid json").unwrap();
+
+    assert!(read_inventory(&agent).is_err());
 }

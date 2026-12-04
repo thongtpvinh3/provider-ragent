@@ -76,4 +76,8 @@ impl ImageService {
         let directory = self.repository.root().to_path_buf();
         sync::synchronize(self, &directory, server)
     }
+
+    pub(crate) fn list_read_only(root: &Path) -> Result<Vec<ImageMetadata>> {
+        ImageRepository::read_all(root)
+    }
 }

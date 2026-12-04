@@ -10,7 +10,7 @@ pub(super) struct ImageRepository {
 
 impl ImageRepository {
 
-    /* Khởi tạo và khóa Repository */
+    /* Khởi tạo và khóa Repository (Có Exclusive Lock) */
     pub fn open(root: &Path) -> Result<Self> {
         let root = std::path::absolute(root)?;
         fs::create_dir_all(&root)?;
@@ -39,9 +39,13 @@ impl ImageRepository {
 
     /* Lấy đường dẫn file QCOW2 */
     pub fn resolve(&self, id: &str) -> Result<PathBuf> {
-        let dir = self.directory(id)?;
-        ensure!(fs::symlink_metadata(&dir)?.is_dir(), "Invalid image directory");
+        Self::resolve_at(&self.root, id)
+    }
 
+    fn resolve_at(root: &Path, id: &str) -> Result<PathBuf> {
+        validate_id(id)?;
+        let dir = root.join(id);
+        ensure!(fs::symlink_metadata(&dir)?.is_dir(), "Invalid image directory");
         let path = dir.join("image.qcow2");
         ensure!(fs::symlink_metadata(&path)?.is_file(), "Image file not found");
         Ok(path)
@@ -58,33 +62,39 @@ impl ImageRepository {
 
     /* Tìm Image theo ID */
     pub fn find(&self, id: &str) -> Result<ImageMetadata> {
-        self.resolve(id)?;
+        Self::find_at(&self.root, id)
+    }
 
-        let dir = self.directory(id)?;
-        let path = dir.join("metadata.json");
+    fn find_at(root: &Path, id: &str) -> Result<ImageMetadata> {
+        Self::resolve_at(root, id)?;
+
+        let path = root.join(id).join("metadata.json");
         ensure!(fs::symlink_metadata(&path)?.is_file(), "Invalid metadata file");
 
         let metadata: ImageMetadata = serde_json::from_slice(&fs::read(path)?)?;
         ensure!(metadata.id == id, "Invalid image metadata");
+
         Ok(metadata)
     }
 
-    /* Liệt kê tất cả Image */
+    /* Liệt kê tất cả Image (Không cần lock) */
     pub fn find_all(&self) -> Result<Vec<ImageMetadata>> {
+        Self::read_all(&self.root)
+    }
+
+    pub fn read_all(root: &Path) -> Result<Vec<ImageMetadata>> {
         let mut images = Vec::new();
 
-        for entry in fs::read_dir(&self.root)? {
+        for entry in fs::read_dir(root)? {
             let entry = entry?;
             if !entry.file_type()?.is_dir() {
                 continue;
             }
-
             let id = entry.file_name().to_string_lossy().into_owned();
             if validate_id(&id).is_ok() {
-                images.push(self.find(&id)?);
+                images.push(Self::find_at(root, &id)?);
             }
         }
-
         images.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(images)
     }

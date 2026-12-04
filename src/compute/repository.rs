@@ -1,5 +1,5 @@
 use anyhow::{ensure, Context, Result};
-use std::{fs, io::Write, path::PathBuf};
+use std::{fs, io::Write, path::{Path, PathBuf}};
 use uuid::Uuid;
 use super::model::VmRecord;
 
@@ -74,5 +74,9 @@ impl VmRepository {
     pub fn delete(&self, id: Uuid) -> Result<()> {
         fs::remove_dir_all(self.directory(id))?;
         Ok(())
+    }
+
+    pub fn read_all(root: &Path) -> Result<Vec<VmRecord>> {
+        Self { root: root.to_path_buf() }.find_all()
     }
 }
