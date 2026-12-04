@@ -27,4 +27,20 @@ pub(super) struct Identity {
 #[derive(Serialize)]
 pub(super) struct HeartbeatRequest {
     pub provider_id: Uuid,
+    pub agent_version: String,
+    pub worker_state: String,
+    pub current_command_id: Option<Uuid>,
+    pub hypervisor_up: Option<bool>,
+}
+
+impl HeartbeatRequest {
+    pub fn idle(provider_id: Uuid) -> Self {
+        Self {
+            provider_id,
+            agent_version: env!("CARGO_PKG_VERSION").into(),
+            worker_state: "IDLE".into(),
+            current_command_id: None,
+            hypervisor_up: None,
+        }
+    }
 }

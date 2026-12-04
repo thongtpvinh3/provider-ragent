@@ -33,8 +33,7 @@ pub fn register(agent: &Agent, server: &str, token: &str) -> Result<Uuid> {
     };
 
     eprintln!("Saving Provider Identity");
-    identity::save(&path, &identity)
-        .with_context(|| format!("Provider {} registered remotely but identity could not be saved", identity.provider_id))?;
+    identity::save(&path, &identity).with_context(|| format!("Provider {} registered remotely but identity could not be saved", identity.provider_id))?;
 
     Ok(identity.provider_id)
 }

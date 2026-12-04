@@ -4,7 +4,7 @@ use std::{fs::OpenOptions, path::Path, thread, time::Duration};
 use super::{client, identity};
 
 const HEARTBEAT_INTERVAL: u64 = 10;
-const HEARTBEAT_TIMEOUT: u64 = 5;
+const HEARTBEAT_TIMEOUT: u64 = 15;
 
 pub fn run(root: &Path) -> Result<()> {
     let identity = identity::load(root)?;

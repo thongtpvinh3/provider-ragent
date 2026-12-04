@@ -10,7 +10,7 @@ pub mod hypervisor;
 pub mod image;
 pub mod cloudinit;
 pub mod provisioning;
-pub mod cockpit_registration;
+pub mod remote;
 pub mod monitoring;
 
 pub(crate) mod command;

@@ -59,9 +59,7 @@ pub(super) fn register(server: &str, token: &str, request: &RegistrationRequest)
 }
 
 pub(super) fn heartbeat(client: &Client, url: &Url, identity: &Identity) -> Result<StatusCode> {
-    let request = HeartbeatRequest {
-        provider_id: identity.provider_id,
-    };
+    let request = HeartbeatRequest::idle(identity.provider_id);
 
     let response = client.post(url.clone())
         .bearer_auth(&identity.access_token)

@@ -1,9 +1,10 @@
 use anyhow::{ensure, Context, Result};
 use serde::Deserialize;
 use std::{env, fs, path::PathBuf};
+use std::path::Path;
 use crate::host::HostInfo;
 use crate::resource::{HostCapacity, ResourcePolicy};
-use crate::storage;
+use crate::{remote, storage};
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -50,16 +51,19 @@ impl Config {
         Ok(server.trim())
     }
 
-    pub fn monitoring_provider_id(&self) -> Result<uuid::Uuid> {
+    pub fn monitoring_provider_id(&self, root: &Path) -> Result<uuid::Uuid> {
+        if let Some(id) = remote::provider_id_if_registered(root)? {
+            return Ok(id);
+        }
         let id = self.monitoring_provider_id.context("Missing monitoring_provider_id")?;
         ensure!(!id.is_nil(), "Invalid monitoring Provider ID");
         Ok(id)
     }
 
-    pub fn guest_monitoring(&self, image_id: &str) -> Result<crate::cloudinit::GuestMonitoringConfig> {
+    pub fn guest_monitoring(&self, root: &Path, image_id: &str) -> Result<crate::cloudinit::GuestMonitoringConfig> {
         ensure!(self.monitoring_golden_images.iter().any(|id| id == image_id), "Image {image_id} is not a supported Golden Image");
 
-        let provider_id = self.monitoring_provider_id()?;
+        let provider_id = self.monitoring_provider_id(root)?;
         let prometheus_url = self.guest_prometheus_url.clone().context("Missing guest_prometheus_url")?;
 
         let bearer_token = match env::var("COCKPIT_GUEST_METRICS_TOKEN") {

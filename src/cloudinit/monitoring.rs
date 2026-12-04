@@ -83,16 +83,3 @@ prometheus.remote_write "central" {{
                authentication = authentication,
     ))
 }
-
-pub(super) fn golden_commands() -> Vec<Vec<String>> {
-    vec![
-        vec!["sh".into(), "-ec".into(), concat!(
-        "alloy validate /etc/alloy/config.alloy\n",
-        "systemctl enable --now prometheus-node-exporter.service\n",
-        "systemctl enable alloy.service\n",
-        "systemctl restart alloy.service\n",
-        "systemctl is-active --quiet prometheus-node-exporter.service\n",
-        "systemctl is-active --quiet alloy.service"
-        ).into()],
-    ]
-}

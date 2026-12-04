@@ -2,10 +2,10 @@ use anyhow::{bail, ensure, Context, Result};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{env, fs, net::SocketAddr, time::Duration};
 use uuid::Uuid;
-use provider_ragent::{bootstrap, compute::{Agent, CreateVmRequest}, host, hypervisor};
+use provider_ragent::{bootstrap::{self, Runtime}, compute::{Agent, CreateVmRequest}, host,
+                      hypervisor, remote, provisioning, monitoring};
 use provider_ragent::image::ImageDetails;
 use provider_ragent::network::{self, PortForwardRule};
-use provider_ragent::{provisioning, monitoring};
 
 fn print(value: impl Serialize) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(&value)?);
@@ -16,6 +16,12 @@ fn read_json<T: DeserializeOwned>(file: &str) -> Result<T> {
     let bytes = fs::read(file).with_context(|| format!("Cannot read {file}"))?;
     let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
     serde_json::from_slice(bytes).with_context(|| format!("Invalid JSON in {file}"))
+}
+
+fn start_monitoring(runtime: Runtime, provider_id: Uuid) -> Result<std::thread::JoinHandle<()>> {
+    let server = runtime.config.prometheus_url()?.to_owned();
+    let token = env::var("COCKPIT_METRICS_TOKEN").ok();
+    monitoring::start(runtime, provider_id, &server, token)
 }
 
 fn main() -> Result<()> {
@@ -41,21 +47,39 @@ fn main() -> Result<()> {
     match args.as_slice() {
         ["doctor"] => return print(runtime.doctor()?),
         ["host"] => return print(host::info(&runtime.data_dir.join("instances"))?),
-
         ["hypervisor", "check"] => {
             let driver = hypervisor::detect_with_tools(&runtime.tools)?;
             driver.check()?;
             return print(driver.kind());
         }
+        ["register"] => {
+            let server = runtime.config.control_plane_url()?;
+            let token = env::var("COCKPIT_ENROLLMENT_TOKEN").context("Missing COCKPIT_ENROLLMENT_TOKEN")?;
+            let agent = Agent::open(&runtime)?;
+            let id = remote::register(&agent, server, &token)?;
 
-        ["run"] | ["metrics"] => {
-            let id = runtime.config.monitoring_provider_id()?;
-            let server = runtime.config.prometheus_url()?.to_owned();
-            let token = env::var("COCKPIT_METRICS_TOKEN").ok();
-            let worker = monitoring::start(runtime, id, &server, token)?;
+            return print(serde_json::json!({"registered": true, "provider_id": id}));
+        }
+        ["run"] => {
+            let root = runtime.data_dir.clone();
+            let id = remote::provider_id(&root)?;
+
+            let _monitoring = match start_monitoring(runtime, id) {
+                Ok(worker) => Some(worker),
+                Err(error) => {
+                    eprintln!("Cannot start monitoring: {error:#}");
+                    None
+                }
+            };
+
+            return remote::run_heartbeat(&root);
+        }
+        ["metrics"] => {
+            let id = runtime.config.monitoring_provider_id(&runtime.data_dir)?;
+            let worker = start_monitoring(runtime, id)?;
+
             return worker.join().map_err(|_| anyhow::anyhow!("Monitoring thread failed"));
         }
-
         _ => (),
     }
 
@@ -87,7 +111,7 @@ fn main() -> Result<()> {
 
         ["vm", "create", file] => {
             let request: CreateVmRequest = read_json(file)?;
-            let monitoring = runtime.config.guest_monitoring(&request.image)?;
+            let monitoring = runtime.config.guest_monitoring(&runtime.data_dir, &request.image)?;
             print(provisioning::create(&mut agent, request, monitoring)?)
         }
 
