@@ -803,3 +803,153 @@ src/provisioning/
 * **rollback.rs**" Thu hồi tài nguyên khi quá trình cấp phát thất bại
 * **tests.rs**" Unit test
 
+## Các tùy chỉnh cài đặt khi khởi động
+
+### Cấu hình Agent
+
+Các cài đặt này có thể tùy chỉnh trong file `agent.json`
+
+Ví dụ file đầy đủ:
+```json
+{
+    "data_dir": "E:/CloudCockpit/data",
+    "vbox_manage": null,
+    "qemu_img": null,
+    "iso_generator": null,
+    "image_server": "https://images.example.com",
+    "control_plane_url": null,
+    "prometheus_url": "http://127.0.0.1:9090/api/v1/write",
+    "monitoring_golden_images": [
+        "debian-13-golden"
+    ],
+    "guest_prometheus_url": "http://10.0.2.2:9090/api/v1/write",
+    "guest_allow_host_loopback": true
+}
+```
+
+#### Đường dẫn lưu dữ liệu
+
+* Thuộc tính `data_dir`
+* Mô tả: Đường dẫn đến thư mục chứa toàn bộ dữ liệu do Agent quản lý, bao gồm Base Image, ổ đĩa máy ảo, Seed ISO, thông
+  tin quản lý VM và các file trạng thái. Người dùng có thể lựa chọn ổ đĩa có dung lượng lớn để lưu trữ.
+* Ví dụ: `"data_dir": "E:/CloudCockpit/data"`
+
+#### Đường dẫn VBoxManage
+
+* Thuộc tính: `vbox_manage`
+* Mô tả: Đường dẫn đến chương trình VBoxManage.exe, được Agent sử dụng để tạo, cấu hình, khởi động, dừng và xóa VM trên
+  VirtualBox. Nếu đặt giá trị null, Agent sẽ tự động tìm kiếm công cụ tương ứng.
+* Ví dụ: `"vbox_manage": "C:/Program Files/Oracle/VirtualBox/VBoxManage.exe"`
+
+#### Đường dẫn QEMU Image tool
+
+* Thuộc tính: `qemu_img`
+* Mô tả: Đường dẫn đến chương trình qemu-img, được sử dụng để kiểm tra, sao chép, chuyển đổi định dạng và thay đổi dung
+  lượng ổ đĩa ảo. Nếu đặt giá trị null, Agent sẽ tự động tìm kiếm công cụ tương ứng.
+* Ví dụ: `"qemu_img": "C:/Program Files/qemu/qemu-img.exe"`
+
+#### Đường dẫn công cụ tạo ISO (Seed ISO của chức năng Cloudinit)
+
+* Thuộc tính: `iso_generator`
+* Mô tả: Đường dẫn đến công cụ tạo file ISO chứa cấu hình Cloud-init. Trên Windows sử dụng oscdimg, trên Linux sử dụng
+  `xoriso`
+* Ví dụ: `"iso_generator": "A:\\ADK\\Assessment and Deployment Kit\\Deployment Tools\\amd64\\Oscdimg\\oscdimg.exe"`
+
+#### Địa chỉ File Server
+
+* Thuộc tính: `image_server`
+* Mô tả: Địa chỉ File Server trung tâm chứa danh mục và các file Base Image. Agent sử dụng địa chỉ này để đồng bộ Image
+  về máy tính cá nhân.
+* Ví dụ: `"image_server": "https://images.example.com"`
+
+#### Địa chỉ Control Plane (Cloud Cockpit)
+
+* Thuộc tính: `control_plane_url`
+* Mô tả: Địa chỉ máy chủ quản lý trung tâm Cloud Cockpit. Agent sử dụng để đăng ký Provider, gửi Heartbeat và phục vụ
+  các nghiệp vụ quản lý từ xa.
+* Ví dụ: `"control_plane_url": "https://cockpit.example.com"`
+
+#### Endpoint nhận Metric của Prometheus
+
+* Thuộc tính: `prometheus_url`
+* Mô tả: Endpoint Remote Write mà Rust Agent sử dụng để gửi Metrics của máy tính vật lý, bao gồm CPU, RAM, Disk, Network
+  và tài nguyên đã cấp phát.
+* Ví dụ: `"prometheus_url": "http://127.0.0.1:9090/api/v1/write"`
+
+#### Danh sách Golden Image hỗ trợ chức năng monitoring
+
+* Thuộc tính: `monitoring_golden_images`
+* Mô tả: Danh sách ID của những Image đã được cài đặt sẵn Node Exporter và Grafana Alloy. Agent dựa vào danh sách này để
+  bỏ qua bước cài đặt Monitoring Tools và tự động cấu hình Alloy khi tạo VM.
+* Ví dụ: `"monitoring_golden_images": ["debian-13-golden", "ubuntu-24-golden"]`
+
+#### Endpoint nhận Metric của các VM đến Prometheus
+
+* Thuộc tính: `guest_prometheus_url`
+* Mô tả: Endpoint Remote Write mà Grafana Alloy bên trong mỗi VM sử dụng để gửi Metrics trực tiếp đến Prometheus.
+* Ví dụ: `"guest_prometheus_url": "http://10.0.2.2:9090/api/v1/write"`
+
+#### Cho phép VM truy cập loopback (mạng localhost) của Host
+
+* Thuộc tính: `guest_allow_host_loopback`
+* Mô tả: Cho phép VM VirtualBox truy cập các dịch vụ trên loopback của Host thông qua NAT. Chỉ nên bật khi kiểm thử cục
+  bộ.
+* Ví dụ: `"guest_allow_host_loopback": true`
+
+### Chính sách tài nguyên
+
+File cấu hình chính sách tài nguyên mà người dùng muốn đóng góp cho Cloud Cockpit.
+Các cài đặt này có thể tùy chỉnh trong file `resource-policy.json`
+Ví dụ file đầy đủ:
+```json
+{
+    "storage_pool_gib": 200,
+    "policy": {
+        "cpu_overcommit": 2,
+        "reserved_logical_cpus": 4,
+        "reserved_memory_mib": 4096,
+        "reserved_disk_gib": 20,
+        "min_memory_mib": 1024
+    }
+}
+```
+
+#### Dung lượng ổ đĩa đóng góp
+
+* Thuộc tính: `storage_pool_gib`
+* Mô tả: Tổng dung lượng ổ đĩa mà người dùng cho phép Agent sử dụng để cấp phát ổ đĩa ảo cho các VM.
+* Ví dụ: `"storage_pool_gib": 200`
+
+#### Hệ số cấp phát vượt số CPU logic
+
+* Thuộc tính: `cpu_overcommit`
+* Mô tả: Hệ số cho phép tổng số vCPU cấp phát cho VM vượt quá số CPU logic có thể sử dụng. Mặc định là 1, giá trị tối
+  thiểu là 1.
+* Ví dụ: `"cpu_overcommit": 2`
+
+#### Số CPU dành riêng cho Host
+
+* Thuộc tính: `reserved_logical_cpus`
+* Mô tả: Số CPU logic được loại khỏi tổng tài nguyên có thể cấp phát cho VM nhằm dành tài nguyên cho Host. Mặc định là
+  `0`.
+* Ví dụ: `"reserved_logical_cpus": 4`
+
+#### Dung lượng RAM dành riêng cho Host
+
+* Thuộc tính: `reserved_memory_mib`
+* Mô tả: Số CPU logic được loại khỏi tổng tài nguyên có thể cấp phát cho VM nhằm dành tài nguyên cho Host. Mặc định là
+  `0`.
+* Ví dụ: `"reserved_logical_cpus": 4`
+
+#### Dung lượng dự trữ trong Storage Pool
+
+* Thuộc tính: `reserved_disk_gib`
+* Mô tả: Dung lượng dự trữ bên trong Storage Pool, không được đưa vào cấp phát cho VM. Mặc định là 0 GiB.
+* Ví dụ: `"reserved_disk_gib": 20`
+
+#### RAM tối thiểu của mỗi VM
+
+* Thuộc tính: `min_memory_mib`
+* Mô tả: Dung lượng RAM tối thiểu mà mỗi VM phải được cấp phát. Agent từ chối yêu cầu tạo VM nếu RAM yêu cầu nhỏ hơn giá
+  trị này. Mặc định là 512 MiB.
+* Ví dụ: `"min_memory_mib": 1024`
