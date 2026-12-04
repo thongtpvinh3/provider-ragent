@@ -8,22 +8,28 @@ use super::model::CloudInitConfig;
 use super::monitoring;
 
 pub(super) fn generate(config: &CloudInitConfig) -> Result<String> {
-    let mut packages: BTreeSet<String> = config.packages.iter().cloned().collect();
-    let mut commands: Vec<Vec<String>> = Vec::new();
+    let packages: BTreeSet<String> = config.packages.iter().cloned().collect();
+    let mut commands = Vec::new();
     let mut files = Vec::new();
 
     if let Some(remote) = &config.guest_monitoring {
         files.push(json!({
-            "path": "/etc/alloy/config.alloy",
-            "owner": "root:root",
-            "permissions": "0644",
+            "path": monitoring::ALLOY_CONFIG,
+            "owner": "root:alloy",
+            "permissions": "0640",
             "content": monitoring::alloy_config(config, remote)?
         }));
 
-        commands.extend(monitoring::golden_commands());
-    } else if config.install_monitoring {
-        packages.insert(monitoring::package(config.guest_os).to_string());
-        commands.extend(monitoring::commands(config.guest_os));
+        if let Some(token) = &remote.bearer_token {
+            files.push(json!({
+                "path": monitoring::TOKEN_FILE,
+                "owner": "root:alloy",
+                "permissions": "0640",
+                "content": token
+            }));
+        }
+
+        commands.extend(monitoring::commands());
     }
 
     let userdata = json!({

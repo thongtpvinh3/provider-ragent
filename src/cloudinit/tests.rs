@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::Value;
 use uuid::Uuid;
 
 const TEST_KEY: &str = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea test-only";
@@ -7,14 +8,32 @@ fn config() -> CloudInitConfig {
     CloudInitConfig::new(Uuid::new_v4(), "worker-01".into(), TEST_KEY.into())
 }
 
+fn golden_config() -> CloudInitConfig {
+    let mut config = config();
+    config.guest_os = GuestOs::Debian;
+
+    config.guest_monitoring = Some(GuestMonitoringConfig {
+        provider_id: Uuid::new_v4(),
+        prometheus_url: "https://metrics.example.com/api/v1/write".into(),
+        bearer_token: Some("test-token".into()),
+        allow_host_loopback: false,
+    });
+
+    config
+}
+
+fn userdata(config: &CloudInitConfig) -> Value {
+    let files = render(config).unwrap();
+    serde_json::from_str(files.userdata.strip_prefix("#cloud-config\n").unwrap()).unwrap()
+}
+
 #[test]
 fn test_render() {
-    let files = render(&config()).unwrap();
-    let userdata: serde_json::Value = serde_json::from_str(files.userdata.strip_prefix("#cloud-config\n").unwrap()).unwrap();
+    let data = userdata(&config());
 
-    assert_eq!(userdata["hostname"], "worker-01");
-    assert_eq!(userdata["ssh_pwauth"], false);
-    assert!(userdata["packages"].as_array().unwrap().iter().any(|value| value == "prometheus-node-exporter"));
+    assert_eq!(data["hostname"], "worker-01");
+    assert_eq!(data["ssh_pwauth"], false);
+    assert_eq!(data["packages"], serde_json::json!([]));
 }
 
 #[test]
@@ -26,72 +45,139 @@ fn test_invalid_key() {
 }
 
 #[test]
-#[ignore]
-fn test_seed_iso() {
-    let temp = tempfile::tempdir().unwrap();
-    let program = crate::tools::Tools::default().iso_generator().unwrap();
-    let path = prepare(&program, temp.path(), &config()).unwrap();
+fn test_no_monitoring_packages() {
+    let data = userdata(&golden_config());
 
-    assert!(path.is_file());
-    assert!(std::fs::metadata(&path).unwrap().len() > 0);
-}
-
-fn golden_config() -> CloudInitConfig {
-    let mut config = config();
-    config.guest_os = GuestOs::Debian;
-    config.install_monitoring = false;
-
-    config.guest_monitoring = Some(GuestMonitoringConfig {
-        provider_id: Uuid::new_v4(),
-        prometheus_url: "http://10.0.2.2:9090/api/v1/write".into(),
-        allow_host_loopback: true,
-    });
-
-    config
+    assert_eq!(data["package_update"], false);
+    assert_eq!(data["package_upgrade"], false);
+    assert_eq!(data["packages"], serde_json::json!([]));
 }
 
 #[test]
-fn test_golden_image_packages() {
-    let files = render(&golden_config()).unwrap();
-    let userdata: serde_json::Value = serde_json::from_str(files.userdata.strip_prefix("#cloud-config\n").unwrap()).unwrap();
+fn test_user_packages() {
+    let mut config = golden_config();
+    config.packages = vec!["nginx".into(), "curl".into()];
 
-    assert_eq!(userdata["package_update"], false);
-    assert_eq!(userdata["package_upgrade"], false);
-    assert_eq!(userdata["packages"], serde_json::json!([]));
+    let data = userdata(&config);
+
+    assert_eq!(data["package_update"], true);
+    assert_eq!(data["packages"], serde_json::json!(["curl", "nginx"]));
 }
 
 #[test]
 fn test_alloy_configuration() {
     let config = golden_config();
-    let files = render(&config).unwrap();
-    let userdata: serde_json::Value = serde_json::from_str(files.userdata.strip_prefix("#cloud-config\n").unwrap()).unwrap();
-
-    let file = &userdata["write_files"][0];
+    let data = userdata(&config);
+    let file = &data["write_files"][0];
     let content = file["content"].as_str().unwrap();
 
     assert_eq!(file["path"], "/etc/alloy/config.alloy");
+    assert_eq!(file["permissions"], "0640");
     assert!(content.contains(config.instance_id.to_string().as_str()));
     assert!(content.contains(config.guest_monitoring.as_ref().unwrap().provider_id.to_string().as_str()));
-    assert!(content.contains("http://10.0.2.2:9090/api/v1/write"));
     assert!(content.contains("prometheus.remote_write.central.receiver"));
-    assert!(userdata["runcmd"].to_string().contains("systemctl restart alloy.service"));
+    assert!(content.contains("bearer_token_file"));
+    assert!(!content.contains("test-token"));
+}
+
+#[test]
+fn test_token_file() {
+    let data = userdata(&golden_config());
+    let file = &data["write_files"][1];
+
+    assert_eq!(file["path"], "/etc/alloy/remote-write.token");
+    assert_eq!(file["owner"], "root:alloy");
+    assert_eq!(file["permissions"], "0640");
+    assert_eq!(file["content"], "test-token");
+}
+
+#[test]
+fn test_monitoring_commands() {
+    let data = userdata(&golden_config());
+    let commands = data["runcmd"].to_string();
+
+    assert!(commands.contains("alloy validate"));
+    assert!(commands.contains("systemctl enable --now prometheus-node-exporter.service"));
+    assert!(commands.contains("systemctl restart alloy.service"));
+    assert!(!commands.contains("apt install"));
+}
+
+#[test]
+fn test_missing_token() {
+    let mut config = golden_config();
+    config.guest_monitoring.as_mut().unwrap().bearer_token = None;
+
+    assert!(render(&config).is_err());
+}
+
+#[test]
+fn test_invalid_token() {
+    let mut config = golden_config();
+
+    for token in ["", "invalid token", "token\n"] {
+        config.guest_monitoring.as_mut().unwrap().bearer_token = Some(token.into());
+        assert!(render(&config).is_err());
+    }
 }
 
 #[test]
 fn test_invalid_guest_prometheus_url() {
     let mut config = golden_config();
-    config.guest_monitoring.as_mut().unwrap().prometheus_url = "http://127.0.0.1:9090/api/v1/write".into();
+    config.guest_monitoring.as_mut().unwrap().prometheus_url = "https://127.0.0.1:9090/api/v1/write".into();
 
     assert!(render(&config).is_err());
 }
 
 #[test]
-fn test_insecure_guest_prometheus_url() {
+fn test_insecure_remote_write() {
+    let mut config = golden_config();
+    config.guest_monitoring.as_mut().unwrap().prometheus_url = "http://metrics.example.com/api/v1/write".into();
+
+    assert!(render(&config).is_err());
+}
+
+#[test]
+fn test_virtualbox_endpoint() {
     let mut config = golden_config();
     let monitoring = config.guest_monitoring.as_mut().unwrap();
 
-    monitoring.prometheus_url = "http://metrics.example.com/api/v1/write".into();
-    monitoring.allow_host_loopback = false;
+    monitoring.prometheus_url = "http://10.0.2.2:9090/api/v1/write".into();
+    monitoring.allow_host_loopback = true;
+    monitoring.bearer_token = None;
+
+    let data = userdata(&config);
+    let files = data["write_files"].as_array().unwrap();
+
+    assert_eq!(files.len(), 1);
+    assert!(!files[0]["content"].as_str().unwrap().contains("bearer_token_file"));
+}
+
+#[test]
+fn test_virtualbox_endpoint_with_token() {
+    let mut config = golden_config();
+    let monitoring = config.guest_monitoring.as_mut().unwrap();
+
+    monitoring.prometheus_url = "http://10.0.2.2:9090/api/v1/write".into();
+    monitoring.allow_host_loopback = true;
 
     assert!(render(&config).is_err());
+}
+
+#[test]
+fn test_without_monitoring() {
+    let data = userdata(&config());
+
+    assert_eq!(data["write_files"], serde_json::json!([]));
+    assert_eq!(data["runcmd"], serde_json::json!([]));
+}
+
+#[test]
+#[ignore]
+fn test_seed_iso() {
+    let temp = tempfile::tempdir().unwrap();
+    let program = crate::tools::Tools::default().iso_generator().unwrap();
+    let path = prepare(&program, temp.path(), &golden_config()).unwrap();
+
+    assert!(path.is_file());
+    assert!(std::fs::metadata(&path).unwrap().len() > 0);
 }

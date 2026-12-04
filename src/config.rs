@@ -56,19 +56,24 @@ impl Config {
         Ok(id)
     }
 
-    pub fn guest_monitoring(&self, image_id: &str) -> Result<Option<crate::cloudinit::GuestMonitoringConfig>> {
-        if !self.monitoring_golden_images.iter().any(|id| id == image_id) {
-            return Ok(None);
-        }
+    pub fn guest_monitoring(&self, image_id: &str) -> Result<crate::cloudinit::GuestMonitoringConfig> {
+        ensure!(self.monitoring_golden_images.iter().any(|id| id == image_id), "Image {image_id} is not a supported Golden Image");
 
         let provider_id = self.monitoring_provider_id()?;
         let prometheus_url = self.guest_prometheus_url.clone().context("Missing guest_prometheus_url")?;
 
-        Ok(Some(crate::cloudinit::GuestMonitoringConfig {
+        let bearer_token = match env::var("COCKPIT_GUEST_METRICS_TOKEN") {
+            Ok(token) => Some(token),
+            Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(error.into()),
+        };
+
+        Ok(crate::cloudinit::GuestMonitoringConfig {
             provider_id,
             prometheus_url,
+            bearer_token,
             allow_host_loopback: self.guest_allow_host_loopback,
-        }))
+        })
     }
 }
 

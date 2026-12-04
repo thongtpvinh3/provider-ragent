@@ -21,16 +21,18 @@ pub enum NetworkConfig {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct GuestMonitoringConfig {
     pub provider_id: Uuid,
     pub prometheus_url: String,
+    #[serde(default, skip_serializing)]
+    pub bearer_token: Option<String>,
     #[serde(default)]
     pub allow_host_loopback: bool,
 }
 
 /* Toàn bộ yêu cầu khởi tạo Guest OS */
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct CloudInitConfig {
     pub instance_id: Uuid,
     pub hostname: String,
@@ -41,8 +43,6 @@ pub struct CloudInitConfig {
     pub packages: Vec<String>,
     #[serde(default)]
     pub network: NetworkConfig,
-    #[serde(default = "enabled")]
-    pub install_monitoring: bool,
     #[serde(default)]
     pub guest_monitoring: Option<GuestMonitoringConfig>,
     #[serde(default = "enabled")]
@@ -50,7 +50,7 @@ pub struct CloudInitConfig {
 }
 
 /* Nội dung các file được sinh ra */
-#[derive(Debug, Clone, Serialize)]
+#[derive(Clone, Serialize)]
 pub struct CloudInitFiles {
     pub metadata: String,
     pub userdata: String,
@@ -70,7 +70,7 @@ impl CloudInitConfig {
             guest_os: GuestOs::Ubuntu, // Loại hệ điều hành Guest
             packages: Vec::new(), // Danh sách phần mềm cần cài đặt thêm
             network: NetworkConfig::Auto, // Cấu hình mạng Guest
-            install_monitoring: true, // Có cài Node Exporter hay không
+            // install_monitoring: true, // Có cài Node Exporter hay không
             guest_monitoring: None,
             grow_root: true, // Có tự động mở rộng root filesystem hay không
         }

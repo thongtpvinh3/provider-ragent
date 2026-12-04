@@ -45,7 +45,11 @@ pub fn prepare(program: &Path, dir: &Path, config: &CloudInitConfig) -> Result<P
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        output.as_file().set_permissions(fs::Permissions::from_mode(0o644))?;
+
+        let sensitive = config.guest_monitoring.as_ref().is_some_and(|value| value.bearer_token.is_some());
+        let mode = if sensitive { 0o600 } else { 0o644 };
+
+        output.as_file().set_permissions(fs::Permissions::from_mode(mode))?;
     }
 
     output.as_file().sync_all()?;

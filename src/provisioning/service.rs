@@ -5,14 +5,9 @@ use crate::cloudinit::GuestMonitoringConfig;
 use crate::compute::{Agent, CreateVmRequest, VmRecord, VirtualMachine};
 use super::{validation, rollback};
 
-pub fn create(agent: &mut Agent, request: CreateVmRequest) -> Result<VirtualMachine> {
-    create_with_monitoring(agent, request, None)
-}
-
-pub fn create_with_monitoring(agent: &mut Agent, request: CreateVmRequest, monitoring: Option<GuestMonitoringConfig>) -> Result<VirtualMachine> {
+pub fn create(agent: &mut Agent, request: CreateVmRequest, monitoring: GuestMonitoringConfig) -> Result<VirtualMachine> {
     let qemu = agent.tools().qemu_img()?;
     let iso = agent.tools().iso_generator()?;
-
     let id = Uuid::new_v4();
     let config = validation::validate(agent, id, &request, monitoring)?;
 

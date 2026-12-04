@@ -88,7 +88,7 @@ fn main() -> Result<()> {
         ["vm", "create", file] => {
             let request: CreateVmRequest = read_json(file)?;
             let monitoring = runtime.config.guest_monitoring(&request.image)?;
-            print(provisioning::create_with_monitoring(&mut agent, request, monitoring)?)
+            print(provisioning::create(&mut agent, request, monitoring)?)
         }
 
         ["vm", "list"] => print(agent.list()?),

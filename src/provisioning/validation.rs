@@ -14,10 +14,9 @@ pub(super) struct PreparedConfig {
     pub format: DiskFormat,
 }
 
-pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monitoring: Option<GuestMonitoringConfig>) -> Result<PreparedConfig> {
+pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monitoring: GuestMonitoringConfig) -> Result<PreparedConfig> {
     let image = agent.get_image(&request.image)?;
     let driver = agent.driver();
-
     let mut config = CloudInitConfig::new(id, request.name.clone(), request.ssh_public_key.clone());
 
     config.guest_os = match image.details.os.to_ascii_lowercase().as_str() {
@@ -27,14 +26,9 @@ pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monit
     };
 
     config.packages = request.packages.clone();
+    ensure!(!monitoring.allow_host_loopback || driver.kind() == HypervisorType::VirtualBox, "Host loopback access requires VirtualBox");
 
-    if let Some(monitoring) = monitoring {
-        ensure!(!monitoring.allow_host_loopback || driver.kind() == HypervisorType::VirtualBox, "Host loopback access requires VirtualBox");
-
-        config.install_monitoring = false;
-        config.guest_monitoring = Some(monitoring);
-    }
-
+    config.guest_monitoring = Some(monitoring);
     cloudinit::validate(&config)?;
 
     ensure!(image.details.architecture == "x86_64", "Unsupported image architecture");
@@ -49,7 +43,6 @@ pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monit
 
     driver.check()?;
     validate_network(agent, request)?;
-
     agent.verify_image(&request.image)?;
 
     ensure!(driver.state(id)? == VmState::Missing, "VM UUID collision");
