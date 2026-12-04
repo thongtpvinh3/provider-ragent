@@ -1,14 +1,18 @@
-mod model;
-mod client;
+pub mod model;
+pub mod client;
+pub mod error;
+
 mod identity;
 mod registration;
 mod heartbeat;
+mod connection;
 
 #[cfg(test)]
 mod tests;
 
-use anyhow::Result;
-use std::{fs, io::ErrorKind, path::Path};
+use anyhow::{ensure, Result};
+use serde_json::{json, Value};
+use std::path::Path;
 use uuid::Uuid;
 
 pub use registration::register;
@@ -19,9 +23,30 @@ pub fn provider_id(root: &Path) -> Result<Uuid> {
 }
 
 pub(crate) fn provider_id_if_registered(root: &Path) -> Result<Option<Uuid>> {
-    match fs::symlink_metadata(root.join("registration/identity.json")) {
-        Ok(_) => provider_id(root).map(Some),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
+    if identity::registered(root)? {
+        return provider_id(root).map(Some);
     }
+
+    ensure!(!identity::pending(root)?, "Provider registration requires reconciliation");
+
+    Ok(None)
+}
+
+pub fn registration_status(root: &Path) -> Result<Value> {
+    let pending = identity::pending(root)?;
+    if identity::registered(root)? {
+        let identity = identity::load(root)?;
+        return Ok(json!({
+            "status": "REGISTERED",
+            "provider_id": identity.provider_id,
+            "control_plane_url": identity.control_plane_url,
+            "registration_pending": pending
+        }));
+    }
+    Ok(json!({
+        "status": if pending { "RECONCILIATION_REQUIRED" } else { "UNREGISTERED" },
+        "provider_id": null,
+        "control_plane_url": null,
+        "registration_pending": pending
+    }))
 }

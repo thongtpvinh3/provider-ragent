@@ -60,7 +60,7 @@ fn execute(args: &[&str]) -> Result<()> {
         println!("vm create REQUEST_JSON | list | get ID | start ID | stop ID | delete ID | update ID CPU MEMORY_MIB");
         println!("vm network ID | endpoint ID PORT | check ID PORT | forward add ID RULE_JSON | forward remove ID NAME");
         println!("vm recover [--dry-run]");
-        println!("register | run | metrics");
+        println!("register | registration status | run | metrics");
         return Ok(());
     }
 
@@ -73,6 +73,11 @@ fn execute(args: &[&str]) -> Result<()> {
         ["doctor"] => {
             eprintln!("[INFO] Checking system dependencies");
             return print(runtime.doctor()?);
+        }
+
+        ["registration", "status"] => {
+            eprintln!("[INFO] Checking Provider registration status");
+            return print(remote::registration_status(&runtime.data_dir)?);
         }
 
         ["host"] => {

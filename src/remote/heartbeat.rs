@@ -1,10 +1,13 @@
 use anyhow::{bail, Context, Result};
-use reqwest::StatusCode;
 use std::{fs::OpenOptions, path::Path, thread, time::{Duration, Instant}};
-use super::{client, identity};
+use uuid::Uuid;
+use super::{client, identity, error};
+use super::client::{RemoteClient, REQUEST_TIMEOUT};
+use super::connection::{Connection, ConnectionState};
+use super::error::HttpError;
+use super::model::HeartbeatRequest;
 
 const HEARTBEAT_INTERVAL: u64 = 10;
-const HEARTBEAT_TIMEOUT: u64 = 15;
 
 pub fn run(root: &Path) -> Result<()> {
     eprintln!("[INFO] [Remote/Heartbeat] Loading Provider Identity");
@@ -20,41 +23,60 @@ pub fn run(root: &Path) -> Result<()> {
     eprintln!("[INFO] [Remote/Heartbeat] Heartbeat lock acquired");
 
     let url = client::endpoint(&identity.control_plane_url, "heartbeat")?;
-    let client = client::create_client(HEARTBEAT_TIMEOUT)?;
+    let client = RemoteClient::new(&identity.control_plane_url, &identity.access_token, REQUEST_TIMEOUT)?;
+    let request = HeartbeatRequest::idle(identity.provider_id);
+    let mut connection = Connection::new();
 
     eprintln!("[INFO] [Remote/Heartbeat] Provider ID: {}", identity.provider_id);
     eprintln!("[INFO] [Remote/Heartbeat] Endpoint: {url}");
     eprintln!("[INFO] [Remote/Heartbeat] Interval: {HEARTBEAT_INTERVAL}s");
-    eprintln!("[INFO] [Remote/Heartbeat] Timeout: {HEARTBEAT_TIMEOUT}s");
+    eprintln!("[INFO] [Remote/Heartbeat] Timeout: {REQUEST_TIMEOUT}s");
     eprintln!("[INFO] [Remote/Heartbeat] Heartbeat service started");
-
-    let mut connected = false;
+    eprintln!("[INFO] [Remote/Connection] State: {:?}", connection.state());
 
     loop {
         let started = Instant::now();
 
-        match client::heartbeat(&client, &url, &identity) {
-            Ok(StatusCode::NO_CONTENT) => {
-                if !connected {
+        let delay = match client.heartbeat(&request) {
+            Ok(()) => {
+                if connection.state() != ConnectionState::Online {
                     eprintln!("[INFO] [Remote/Heartbeat] Control Plane reachable, response time: {} ms", started.elapsed().as_millis());
                 }
-
-                connected = true;
+                if connection.state() == ConnectionState::Reconnecting {
+                    eprintln!("[INFO] [Remote/Heartbeat] Connection recovered after {} consecutive failures", connection.failures());
+                }
+                connection.connected();
+                Duration::from_secs(HEARTBEAT_INTERVAL)
             }
-            Ok(StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) => {
+            Err(error) if error::is_authentication_error(&error) => {
+                connection.transition(ConnectionState::AuthenticationRejected);
                 bail!("Provider authentication rejected");
             }
-            Ok(status) if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT || status == StatusCode::TOO_MANY_REQUESTS => {
-                connected = false;
-                eprintln!("[WARN] [Remote/Heartbeat] Heartbeat failed: HTTP {status}");
-            }
-            Ok(status) => bail!("Unexpected heartbeat response: HTTP {status}"),
-            Err(error) => {
-                connected = false;
-                eprintln!("[WARN] [Remote/Heartbeat] Heartbeat failed after {} ms: {error}", started.elapsed().as_millis());
-            }
-        }
+            Err(error) if error::is_retryable(&error) => {
+                if let Some(http) = error.downcast_ref::<HttpError>() {
+                    eprintln!("[WARN] [Remote/Heartbeat] Heartbeat failed: HTTP {}", http.status);
+                } else {
+                    eprintln!("[WARN] [Remote/Heartbeat] Heartbeat failed after {} ms: {error}", started.elapsed().as_millis());
+                }
 
-        thread::sleep(Duration::from_secs(HEARTBEAT_INTERVAL));
+                let retry_after = error::retry_after(&error);
+                let jitter = Uuid::new_v4().as_bytes()[0];
+                let delay = connection.disconnected(retry_after, jitter);
+
+                if let Some(seconds) = retry_after {
+                    eprintln!("[INFO] [Remote/Heartbeat] Control Plane requested retry after {seconds}s");
+                }
+                eprintln!("[WARN] [Remote/Heartbeat] Retry attempt {} in {} ms", connection.failures(), delay.as_millis());
+                delay
+            }
+            Err(error) => {
+                connection.transition(ConnectionState::Failed);
+                if let Some(http) = error.downcast_ref::<HttpError>() {
+                    bail!("Unexpected heartbeat response: HTTP {}", http.status);
+                }
+                return Err(error);
+            }
+        };
+        thread::sleep(delay);
     }
 }
