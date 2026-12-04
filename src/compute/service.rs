@@ -23,16 +23,26 @@ impl Agent {
 
     /* Khởi tạo môi trường hoạt động và các dependency cần thiết cho Agent */
     pub fn open(runtime: &Runtime) -> Result<Self> {
+        eprintln!("[INFO] [Compute] Detecting Hypervisor");
         let driver = hypervisor::detect_with_tools(&runtime.tools)?;
+        eprintln!("[INFO] [Compute] Detected Hypervisor: {:?}", driver.kind());
         Self::open_with_driver(&runtime.data_dir, driver, runtime.config.clone(), runtime.tools.clone())
     }
 
     pub(super) fn open_with_driver(root: &Path, driver: Box<dyn Hypervisor>, config: Config, tools: Tools) -> Result<Self> {
         let root = std::path::absolute(root)?;
         fs::create_dir_all(&root)?;
+        eprintln!("[INFO] [Compute] Acquiring Agent lock");
+
         let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(root.join("agent.lock"))?;
         fs2::FileExt::try_lock_exclusive(&lock).context("Another Agent is running")?;
+
+        eprintln!("[INFO] [Compute] Agent lock acquired");
+        eprintln!("[INFO] [Compute] Initializing VM repository");
+
         let repository = VmRepository::new(root.join("instances"))?;
+        eprintln!("[INFO] [Compute] Initializing Image service");
+
         let images = ImageService::open(&root.join("images"), tools.clone())?;
         Ok(Self { root, config, tools, driver, repository, images, _lock: lock })
     }
@@ -76,9 +86,13 @@ impl Agent {
     }
 
     pub(crate) fn check_resources(&self, requested: Resources, exclude: Option<Uuid>) -> Result<()> {
+        eprintln!("[INFO] [Compute] Checking requested resources: {} vCPUs, {} MiB RAM, {} GiB Disk", requested.vcpus, requested.memory_mib, requested.disk_gib);
+
         let config = self.config.resource()?;
         let host = host::info(&self.root.join("instances"))?;
-        resource::check(config.capacity(&host)?, self.reserved(exclude)?, requested, &config.policy)
+        resource::check(config.capacity(&host)?, self.reserved(exclude)?, requested, &config.policy)?;
+        eprintln!("[INFO] [Compute] Resource validation passed");
+        Ok(())
     }
 
     pub(crate) fn tools(&self) -> &Tools {
@@ -87,6 +101,8 @@ impl Agent {
 
     /* Thay đổi lượng vCPU và RAM được cấp phát cho VM */
     pub fn update(&mut self, id: Uuid, vcpus: u32, memory_mib: u64) -> Result<VirtualMachine> {
+        eprintln!("[INFO] [Compute] Updating VM {id}");
+
         let mut record = self.repository.find(id)?;
         ensure!(record.provisioning_complete, "VM provisioning incomplete");
         ensure!(self.driver.state(id)? == VmState::Stopped, "VM must be stopped");
@@ -94,32 +110,51 @@ impl Agent {
         let previous = record.request.resources;
         let resources = Resources { vcpus, memory_mib, disk_gib: previous.disk_gib };
 
+        eprintln!("[INFO] [Compute] CPU: {} -> {} vCPUs", previous.vcpus, resources.vcpus);
+        eprintln!("[INFO] [Compute] RAM: {} -> {} MiB", previous.memory_mib, resources.memory_mib);
+
         self.check_resources(resources, Some(id))?;
+        eprintln!("[INFO] [Compute] Resizing VM {id}");
+
         self.driver.resize(id, resources)?;
         record.request.resources = resources;
+        eprintln!("[INFO] [Compute] Saving VM metadata");
 
         if let Err(error) = self.repository.save(&record) {
+            eprintln!("[WARN] [Compute] Cannot save VM metadata, rolling back resize for VM {id}");
+
             return match self.driver.resize(id, previous) {
-                Ok(()) => Err(error.context("Metadata save failed; resize rolled back")),
+                Ok(()) => {
+                    eprintln!("[INFO] [Compute] Resize rollback completed for VM {id}");
+                    Err(error.context("Metadata save failed; resize rolled back"))
+                }
                 Err(rollback) => Err(error.context(format!("Resize rollback failed: {rollback:#}; inspect VM {id}"))),
             };
         }
 
+        eprintln!("[INFO] [Compute] VM {id} configuration updated successfully");
         self.get(id)
     }
 
     /* Xóa VM khỏi Hypervisor và giải phóng dữ liệu cục bộ liên quan đến VM */
     pub fn delete(&mut self, id: Uuid) -> Result<()> {
+        eprintln!("[INFO] [Compute] Deleting VM {id}");
         self.repository.find(id)?;
         match self.driver.state(id)? {
             VmState::Stopped => {
+                eprintln!("[INFO] [Compute] Removing VM {id} from Hypervisor");
                 self.driver.delete(id).context("Cannot delete VM from Hypervisor")?;
                 ensure!(self.driver.state(id)? == VmState::Missing, "VM still exists after deletion");
+                eprintln!("[INFO] [Compute] VM {id} removed from Hypervisor");
             }
-            VmState::Missing => (),
+            VmState::Missing => eprintln!("[INFO] [Compute] VM {id} is already absent from Hypervisor"),
             _ => anyhow::bail!("VM must be stopped before deletion"),
         }
-        self.repository.delete(id).context("Cannot remove local VM data")
+
+        eprintln!("[INFO] [Compute] Removing local VM data");
+        self.repository.delete(id).context("Cannot remove local VM data")?;
+        eprintln!("[INFO] [Compute] VM {id} deleted successfully");
+        Ok(())
     }
 
     pub(crate) fn driver(&self) -> &dyn Hypervisor {

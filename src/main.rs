@@ -1,6 +1,6 @@
 use anyhow::{bail, ensure, Context, Result};
 use serde::{de::DeserializeOwned, Serialize};
-use std::{env, fs, net::SocketAddr, time::Duration};
+use std::{env, fs, net::SocketAddr, process::ExitCode, time::{Duration, Instant}};
 use uuid::Uuid;
 use provider_ragent::{bootstrap::{self, Runtime}, compute::{Agent, CreateVmRequest}, host,
                       hypervisor, remote, provisioning, monitoring};
@@ -19,16 +19,42 @@ fn read_json<T: DeserializeOwned>(file: &str) -> Result<T> {
 }
 
 fn start_monitoring(runtime: Runtime, provider_id: Uuid) -> Result<std::thread::JoinHandle<()>> {
+    eprintln!("[INFO] Initializing Monitoring Worker");
+
     let server = runtime.config.prometheus_url()?.to_owned();
     let token = env::var("COCKPIT_METRICS_TOKEN").ok();
-    monitoring::start(runtime, provider_id, &server, token)
+    let worker = monitoring::start(runtime, provider_id, &server, token)?;
+
+    eprintln!("[INFO] Monitoring Worker created");
+    Ok(worker)
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let args: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    let started = Instant::now();
 
-    if matches!(args.as_slice(), [] | ["--help"] | ["help"]) {
+    let count = if args.starts_with(&["vm", "forward"]) { 3 } else { 2 };
+    let command = args.iter().take(count).copied().collect::<Vec<_>>().join(" ");
+
+    eprintln!("[INFO] Provider Ragent v{}", env!("CARGO_PKG_VERSION"));
+    eprintln!("[INFO] Executing command: {}", if command.is_empty() { "help" } else { &command });
+
+    match execute(&args) {
+        Ok(_) => {
+            eprintln!("[INFO] Command completed in {} ms", started.elapsed().as_millis());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("[ERROR] {error:#}");
+            eprintln!("[ERROR] Command failed after {} ms", started.elapsed().as_millis());
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn execute(args: &[&str]) -> Result<()> {
+    if matches!(args, [] | ["--help"] | ["help"]) {
         println!("doctor | host | hypervisor check | resource");
         println!("image sync | list | get ID | search KEYWORD | update ID DETAILS_JSON | verify ID | delete ID");
         println!("vm create REQUEST_JSON | list | get ID | start ID | stop ID | delete ID | update ID CPU MEMORY_MIB");
@@ -38,54 +64,84 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    if args.as_slice() == ["register"] {
-        bail!("Cockpit registration is temporarily disabled");
-    }
-
+    eprintln!("[INFO] Initializing Runtime");
     let runtime = bootstrap::init()?;
+    eprintln!("[INFO] Runtime initialized");
+    eprintln!("[INFO] Data directory: {}", runtime.data_dir.display());
 
-    match args.as_slice() {
-        ["doctor"] => return print(runtime.doctor()?),
-        ["host"] => return print(host::info(&runtime.data_dir.join("instances"))?),
+    match args {
+        ["doctor"] => {
+            eprintln!("[INFO] Checking system dependencies");
+            return print(runtime.doctor()?);
+        }
+
+        ["host"] => {
+            eprintln!("[INFO] Collecting host information");
+            return print(host::info(&runtime.data_dir.join("instances"))?);
+        }
+
         ["hypervisor", "check"] => {
+            eprintln!("[INFO] Detecting Hypervisor");
             let driver = hypervisor::detect_with_tools(&runtime.tools)?;
+            eprintln!("[INFO] Checking Hypervisor");
             driver.check()?;
             return print(driver.kind());
         }
+
         ["register"] => {
+            eprintln!("[INFO] Initializing Provider registration");
+
             let server = runtime.config.control_plane_url()?;
             let token = env::var("COCKPIT_ENROLLMENT_TOKEN").context("Missing COCKPIT_ENROLLMENT_TOKEN")?;
+
+            eprintln!("[INFO] Initializing local Agent");
             let agent = Agent::open(&runtime)?;
+            eprintln!("[INFO] Local Agent initialized");
+
             let id = remote::register(&agent, server, &token)?;
+            eprintln!("[INFO] Provider registered successfully");
+            eprintln!("[INFO] Provider ID: {id}");
 
             return print(serde_json::json!({"registered": true, "provider_id": id}));
         }
+
         ["run"] => {
+            eprintln!("[INFO] Loading Provider Identity");
+
             let root = runtime.data_dir.clone();
             let id = remote::provider_id(&root)?;
+            eprintln!("[INFO] Provider ID: {id}");
 
             let _monitoring = match start_monitoring(runtime, id) {
                 Ok(worker) => Some(worker),
                 Err(error) => {
-                    eprintln!("Cannot start monitoring: {error:#}");
+                    eprintln!("[WARN] Cannot start monitoring: {error:#}");
                     None
                 }
             };
 
+            eprintln!("[INFO] Starting Heartbeat Worker");
             return remote::run_heartbeat(&root);
         }
-        ["metrics"] => {
-            let id = runtime.config.monitoring_provider_id(&runtime.data_dir)?;
-            let worker = start_monitoring(runtime, id)?;
 
+        ["metrics"] => {
+            eprintln!("[INFO] Starting standalone monitoring");
+
+            let id = runtime.config.monitoring_provider_id(&runtime.data_dir)?;
+            eprintln!("[INFO] Provider ID: {id}");
+
+            let worker = start_monitoring(runtime, id)?;
             return worker.join().map_err(|_| anyhow::anyhow!("Monitoring thread failed"));
         }
+
         _ => (),
     }
 
+    eprintln!("[INFO] Initializing local Agent");
     let mut agent = Agent::open(&runtime)?;
+    eprintln!("[INFO] Local Agent initialized");
 
-    match args.as_slice() {
+    match args {
         ["resource"] => print(agent.resource_info()?),
 
         ["image", "sync"] => {
@@ -159,7 +215,6 @@ fn main() -> Result<()> {
 
             print(report)?;
             ensure!(success, "Recovery requires manual inspection");
-
             Ok(())
         }
 

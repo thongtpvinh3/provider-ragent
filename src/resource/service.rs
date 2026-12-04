@@ -18,14 +18,28 @@ pub fn info(host: HostCapacity, allocated: Resources, policy: &ResourcePolicy) -
 
 /* Admission Control là cơ chế quyết định một yêu cầu cấp phát VM có được chấp nhận hay không */
 pub fn check(host: HostCapacity, allocated: Resources, requested: Resources, policy: &ResourcePolicy) -> Result<()> {
-    policy.validate_request(requested)?;
+    eprintln!("[INFO] [Resource] Checking resource admission");
+    eprintln!("[INFO] [Resource] Requested: {} vCPUs, {} MiB RAM, {} GiB Disk", requested.vcpus, requested.memory_mib, requested.disk_gib);
+    eprintln!("[INFO] [Resource] CPU overcommit: {}x, minimum memory: {} MiB", policy.cpu_overcommit, policy.min_memory_mib);
 
-    let available = info(host, allocated, policy)?.available;
+    policy.validate_request(requested)?;
+    let status = info(host, allocated, policy)?;
+    let available = status.available;
+
+    eprintln!("[INFO] [Resource] Host capacity: {} logical CPUs, {} MiB RAM, {} GiB Storage Pool", host.logical_cpus, host.memory_mib, host.disk_gib);
+    eprintln!("[INFO] [Resource] Reserved by policy: {} logical CPUs, {} MiB RAM, {} GiB Disk", policy.reserved_logical_cpus, policy.reserved_memory_mib, policy.reserved_disk_gib);
+    eprintln!("[INFO] [Resource] Allocatable: {} vCPUs, {} MiB RAM, {} GiB Disk", status.allocatable.vcpus, status.allocatable.memory_mib, status.allocatable.disk_gib);
+    eprintln!("[INFO] [Resource] Allocated: {} vCPUs, {} MiB RAM, {} GiB Disk", allocated.vcpus, allocated.memory_mib, allocated.disk_gib);
+    eprintln!("[INFO] [Resource] Available: {} vCPUs, {} MiB RAM, {} GiB Disk", available.vcpus, available.memory_mib, available.disk_gib);
+
+    if status.overallocated != Resources::default() {
+        eprintln!("[WARN] [Resource] Overallocated: {} vCPUs, {} MiB RAM, {} GiB Disk", status.overallocated.vcpus, status.overallocated.memory_mib, status.overallocated.disk_gib);
+    }
 
     ensure!(requested.vcpus <= available.vcpus, "Insufficient vCPU");
     ensure!(requested.memory_mib <= available.memory_mib, "Insufficient memory");
     ensure!(requested.disk_gib <= available.disk_gib, "Insufficient storage");
-
+    eprintln!("[INFO] [Resource] Resource admission accepted");
     Ok(())
 }
 

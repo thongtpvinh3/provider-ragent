@@ -11,8 +11,11 @@ pub(super) fn define(program: &Path, id: Uuid, resources: Resources, disk: &Path
 
     let name = format!("cc-{id}");
     let id = id.to_string();
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Registering VM {id}");
 
     execute(program, &["createvm", "--name", &name, "--uuid", &id, "--platform-architecture", "x86", "--ostype", "Ubuntu_64", "--basefolder", path(dir)?, "--register"])?;
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Configuring virtual hardware");
+    eprintln!("[INFO] [Hypervisor/VirtualBox] CPU: {} vCPUs, RAM: {} MiB", resources.vcpus, resources.memory_mib);
 
     execute(program, &[
         "modifyvm", &id,
@@ -27,12 +30,17 @@ pub(super) fn define(program: &Path, id: Uuid, resources: Resources, disk: &Path
         "--boot4", "none",
         "--graphicscontroller", "vmsvga",
     ])?;
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Creating SATA controller");
 
     execute(program, &["storagectl", &id, "--name", "SATA", "--add", "sata", "--controller", "IntelAhci", "--portcount", "2", "--bootable", "on"])?;
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Attaching virtual disk");
 
     attach(program, &id, "0", "hdd", disk)?;
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Attaching Cloud-init Seed ISO");
+
     attach(program, &id, "1", "dvddrive", seed)?;
     network::configure_nat(program, &id)?;
+    eprintln!("[INFO] [Hypervisor/VirtualBox] VM {id} definition completed");
 
     Ok(())
 }
@@ -63,12 +71,14 @@ pub(super) fn state(program: &Path, id: Uuid) -> Result<VmState> {
 
 pub(super) fn resize(program: &Path, id: Uuid, resources: Resources) -> Result<()> {
     ensure!(state(program, id)? == VmState::Stopped, "VM must be stopped");
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Modifying CPU and memory of VM {id}");
     execute(program, &["modifyvm", &id.to_string(), "--cpus", &resources.vcpus.to_string(), "--memory", &resources.memory_mib.to_string()])?;
     Ok(())
 }
 
 pub(super) fn delete(program: &Path, id: Uuid) -> Result<()> {
     ensure!(state(program, id)? == VmState::Stopped, "VM must be stopped");
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Unregistering VM {id} and deleting associated files");
     execute(program, &["unregistervm", &id.to_string(), "--delete"])?;
     Ok(())
 }

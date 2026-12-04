@@ -1,8 +1,9 @@
 use anyhow::{ensure, Result};
 use serde::Deserialize;
-use std::path::Path;
+use std::{path::Path, time::Instant};
 use crate::command::path;
 use super::{model::{DiskFormat, DiskInfo}, qemu};
+
 
 #[derive(Deserialize)]
 struct QemuDiskInfo {
@@ -40,11 +41,19 @@ pub fn virtual_size(program: &Path, source: &Path) -> Result<u64> {
 pub(super) fn convert(program: &Path, source: &Path, target: &Path, input: DiskFormat, output: DiskFormat) -> Result<()> {
     ensure!(source.is_file(), "Source disk not found");
     ensure!(!target.exists(), "Target disk already exists");
+
+    let started = Instant::now();
+    eprintln!("[INFO] [Storage] Converting disk: {} -> {}", input.as_str(), output.as_str());
+
     qemu::execute(program, &["convert", "-f", input.as_str(), "-O", output.as_str(), path(source)?, path(target)?])?;
+    eprintln!("[INFO] [Storage] Disk conversion completed in {} ms", started.elapsed().as_millis());
+
     Ok(())
 }
+
 /* Tạo bản sao QCOW2 độc lập */
 pub(super) fn copy(program: &Path, source: &Path, target: &Path) -> Result<()> {
+    eprintln!("[INFO] [Storage] Creating independent QCOW2 disk");
     convert(program, source, target, DiskFormat::Qcow2, DiskFormat::Qcow2)
 }
 
@@ -54,7 +63,13 @@ pub(super) fn expand(program: &Path, source: &Path, requested_bytes: u64) -> Res
     ensure!(requested_bytes >= current, "Cannot shrink virtual disk");
 
     if requested_bytes > current {
+        let started = Instant::now();
+        eprintln!("[INFO] [Storage] Expanding virtual disk: {current} -> {requested_bytes} bytes");
+
         qemu::execute(program, &["resize", "-f", "qcow2", path(source)?, &requested_bytes.to_string()])?;
+        eprintln!("[INFO] [Storage] Disk expansion completed in {} ms", started.elapsed().as_millis());
+    } else {
+        eprintln!("[INFO] [Storage] Disk expansion not required");
     }
 
     Ok(())
