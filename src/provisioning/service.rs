@@ -4,6 +4,7 @@ use crate::{cloudinit, network, storage};
 use crate::cloudinit::GuestMonitoringConfig;
 use crate::compute::{Agent, CreateVmRequest, VmRecord, VirtualMachine};
 use super::{validation, rollback};
+use crate::command::CommandInterrupted;
 
 pub fn create(agent: &mut Agent, request: CreateVmRequest, monitoring: GuestMonitoringConfig) -> Result<VirtualMachine> {
     let qemu = agent.tools().qemu_img()?;
@@ -40,6 +41,9 @@ pub fn create(agent: &mut Agent, request: CreateVmRequest, monitoring: GuestMoni
     })();
 
     if let Err(error) = result {
+        if error.is::<CommandInterrupted>() {
+            return Err(error.context(format!("Provisioning interrupted for VM {id}; inspect Hypervisor before running vm recover")));
+        }
         return match rollback::execute(agent, id) {
             Ok(()) => Err(error.context(format!("Provisioning failed for VM {id}; rollback completed"))),
             Err(rollback) => Err(error.context(format!("Provisioning failed for VM {id}; rollback failed: {rollback:#}; use vm recover"))),

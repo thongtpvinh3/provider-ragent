@@ -1,8 +1,9 @@
 /***
     Chịu trách nhiệm tạo Seed ISO trên Linux hoặc Windows
  */
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use std::{fs, path::Path, process::Command};
+use crate::command::{execute, ISO_TIMEOUT};
 
 pub(super) fn generate(program: &Path, source: &Path, target: &Path) -> Result<()> {
     ensure!(source.is_dir(), "Invalid cloud-init source directory");
@@ -21,10 +22,7 @@ pub(super) fn generate(program: &Path, source: &Path, target: &Path) -> Result<(
         }
         _ => anyhow::bail!("Unsupported operating system"),
     }
-
-    let output = command.output().context("Cannot execute ISO generator")?;
-
-    ensure!(output.status.success(), "ISO generation failed: {}", String::from_utf8_lossy(&output.stderr));
+    execute(&mut command, ISO_TIMEOUT)?;
     ensure!(fs::metadata(&target)?.len() > 0, "Empty seed ISO");
     Ok(())
 }
