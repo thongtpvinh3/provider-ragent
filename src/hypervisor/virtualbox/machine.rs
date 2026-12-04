@@ -6,15 +6,15 @@ use crate::resource::Resources;
 use crate::hypervisor::VmState;
 use super::{command::execute, network};
 
-pub(super) fn define(id: Uuid, resources: Resources, disk: &Path, seed: &Path, dir: &Path) -> Result<()> {
-    ensure!(state(id)? == VmState::Missing, "VM already exists");
+pub(super) fn define(program: &Path, id: Uuid, resources: Resources, disk: &Path, seed: &Path, dir: &Path) -> Result<()> {
+    ensure!(state(program, id)? == VmState::Missing, "VM already exists");
 
     let name = format!("cc-{id}");
     let id = id.to_string();
 
-    execute(&["createvm", "--name", &name, "--uuid", &id, "--platform-architecture", "x86", "--ostype", "Ubuntu_64", "--basefolder", path(dir)?, "--register"])?;
+    execute(program, &["createvm", "--name", &name, "--uuid", &id, "--platform-architecture", "x86", "--ostype", "Ubuntu_64", "--basefolder", path(dir)?, "--register"])?;
 
-    execute(&[
+    execute(program, &[
         "modifyvm", &id,
         "--cpus", &resources.vcpus.to_string(),
         "--memory", &resources.memory_mib.to_string(),
@@ -28,30 +28,30 @@ pub(super) fn define(id: Uuid, resources: Resources, disk: &Path, seed: &Path, d
         "--graphicscontroller", "vmsvga",
     ])?;
 
-    execute(&["storagectl", &id, "--name", "SATA", "--add", "sata", "--controller", "IntelAhci", "--portcount", "2", "--bootable", "on"])?;
+    execute(program, &["storagectl", &id, "--name", "SATA", "--add", "sata", "--controller", "IntelAhci", "--portcount", "2", "--bootable", "on"])?;
 
-    attach(&id, "0", "hdd", disk)?;
-    attach(&id, "1", "dvddrive", seed)?;
-    network::configure_nat(&id)?;
+    attach(program, &id, "0", "hdd", disk)?;
+    attach(program, &id, "1", "dvddrive", seed)?;
+    network::configure_nat(program, &id)?;
 
     Ok(())
 }
 
-fn attach(id: &str, port: &str, media_type: &str, medium: &Path) -> Result<()> {
-    execute(&["storageattach", id, "--storagectl", "SATA", "--port", port, "--device", "0", "--type", media_type, "--medium", path(medium)?])?;
+fn attach(program: &Path, id: &str, port: &str, media_type: &str, medium: &Path) -> Result<()> {
+    execute(program, &["storageattach", id, "--storagectl", "SATA", "--port", port, "--device", "0", "--type", media_type, "--medium", path(medium)?])?;
     Ok(())
 }
 
-pub(super) fn state(id: Uuid) -> Result<VmState> {
+pub(super) fn state(program: &Path, id: Uuid) -> Result<VmState> {
     let id = id.to_string();
     let suffix = format!("{{{id}}}");
-    let machines = execute(&["list", "vms"])?;
+    let machines = execute(program, &["list", "vms"])?;
 
     if !machines.lines().any(|line| line.trim().ends_with(suffix.as_str())) {
         return Ok(VmState::Missing);
     }
 
-    let info = execute(&["showvminfo", &id, "--machinereadable"])?;
+    let info = execute(program, &["showvminfo", &id, "--machinereadable"])?;
     let state = info.lines().find_map(|line| line.strip_prefix("VMState=")).context("Cannot detect VM state")?;
 
     Ok(match state.trim_matches('"') {
@@ -61,15 +61,14 @@ pub(super) fn state(id: Uuid) -> Result<VmState> {
     })
 }
 
-pub(super) fn resize(id: Uuid, resources: Resources) -> Result<()> {
-    ensure!(state(id)? == VmState::Stopped, "VM must be stopped");
-
-    execute(&["modifyvm", &id.to_string(), "--cpus", &resources.vcpus.to_string(), "--memory", &resources.memory_mib.to_string()])?;
+pub(super) fn resize(program: &Path, id: Uuid, resources: Resources) -> Result<()> {
+    ensure!(state(program, id)? == VmState::Stopped, "VM must be stopped");
+    execute(program, &["modifyvm", &id.to_string(), "--cpus", &resources.vcpus.to_string(), "--memory", &resources.memory_mib.to_string()])?;
     Ok(())
 }
 
-pub(super) fn delete(id: Uuid) -> Result<()> {
-    ensure!(state(id)? == VmState::Stopped, "VM must be stopped");
-    execute(&["unregistervm", &id.to_string(), "--delete"])?;
+pub(super) fn delete(program: &Path, id: Uuid) -> Result<()> {
+    ensure!(state(program, id)? == VmState::Stopped, "VM must be stopped");
+    execute(program, &["unregistervm", &id.to_string(), "--delete"])?;
     Ok(())
 }

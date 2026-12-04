@@ -2,15 +2,17 @@ use anyhow::{ensure, Context, Result};
 use std::{fs, fs::{File, OpenOptions}, path::{Path, PathBuf}};
 use uuid::Uuid;
 use crate::{host, resource};
+use crate::{bootstrap::Runtime, config::Config, tools::Tools};
 use crate::hypervisor::{self, Hypervisor, VmState};
 use crate::image::ImageService;
 use crate::resource::{Resources, ResourceStatus};
-use super::config::ResourceConfig;
 use super::model::VirtualMachine;
 use super::repository::VmRepository;
 
 pub struct Agent {
     root: PathBuf,
+    config: Config,
+    tools: Tools,
     pub(super) driver: Box<dyn Hypervisor>,
     pub(super) repository: VmRepository,
     pub(super) images: ImageService,
@@ -20,21 +22,19 @@ pub struct Agent {
 impl Agent {
 
     /* Khởi tạo môi trường hoạt động và các dependency cần thiết cho Agent */
-    pub fn open(root: &Path) -> Result<Self> {
-        Self::open_with_driver(root, hypervisor::detect()?)
+    pub fn open(runtime: &Runtime) -> Result<Self> {
+        let driver = hypervisor::detect_with_tools(&runtime.tools)?;
+        Self::open_with_driver(&runtime.data_dir, driver, runtime.config.clone(), runtime.tools.clone())
     }
 
-    pub(super) fn open_with_driver(root: &Path, driver: Box<dyn Hypervisor>) -> Result<Self> {
+    pub(super) fn open_with_driver(root: &Path, driver: Box<dyn Hypervisor>, config: Config, tools: Tools) -> Result<Self> {
         let root = std::path::absolute(root)?;
         fs::create_dir_all(&root)?;
-
         let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(root.join("agent.lock"))?;
         fs2::FileExt::try_lock_exclusive(&lock).context("Another Agent is running")?;
-
         let repository = VmRepository::new(root.join("instances"))?;
-        let images = ImageService::open(&root.join("images"))?;
-
-        Ok(Self { root, driver, repository, images, _lock: lock })
+        let images = ImageService::open(&root.join("images"), tools.clone())?;
+        Ok(Self { root, config, tools, driver, repository, images, _lock: lock })
     }
 
     /* Lấy đường dẫn thư mục dữ liệu chính của Agent */
@@ -70,21 +70,19 @@ impl Agent {
     }
 
     pub fn resource_info(&self) -> Result<ResourceStatus> {
-        let config = ResourceConfig::load(self.root())?;
+        let config = self.config.resource()?;
         let host = host::info(&self.root.join("instances"))?;
         resource::info(config.capacity(&host)?, self.reserved(None)?, &config.policy)
     }
 
     pub(crate) fn check_resources(&self, requested: Resources, exclude: Option<Uuid>) -> Result<()> {
-        let config = ResourceConfig::load(self.root())?;
+        let config = self.config.resource()?;
         let host = host::info(&self.root.join("instances"))?;
+        resource::check(config.capacity(&host)?, self.reserved(exclude)?, requested, &config.policy)
+    }
 
-        resource::check(
-            config.capacity(&host)?,
-            self.reserved(exclude)?,
-            requested,
-            &config.policy,
-        )
+    pub(crate) fn tools(&self) -> &Tools {
+        &self.tools
     }
 
     /* Thay đổi lượng vCPU và RAM được cấp phát cho VM */

@@ -8,7 +8,7 @@ use super::repository::ImageRepository;
 const STORAGE_MARGIN: u64 = 64 * 1024 * 1024;
 
 /* Hàm này điều phối toàn bộ quá trình Import Image */
-pub(super) fn import(repository: &ImageRepository, request: ImportImageRequest, source: &Path) -> Result<ImageMetadata> {
+pub(super) fn import(program: &Path, repository: &ImageRepository, request: ImportImageRequest, source: &Path) -> Result<ImageMetadata> {
     validation::validate_request(&request)?;
     ensure!(!repository.exists(&request.id)?, "Image already exists");
     ensure!(source.is_file(), "Source image not found");
@@ -19,12 +19,12 @@ pub(super) fn import(repository: &ImageRepository, request: ImportImageRequest, 
         checksum::verify_sha256(source, expected)?;
     }
 
-    qemu::check_format(source, format.as_str())?;
-    let source_virtual_size = qemu::inspect_format(source, format.as_str())?;
+    qemu::check_format(program, source, format.as_str())?;
+    let source_virtual_size = qemu::inspect_format(program, source, format.as_str())?;
 
     let required = match format {
         SourceFormat::Qcow2 => fs::metadata(source)?.len(),
-        SourceFormat::Vdi => qemu::measure(source, format.as_str())?,
+        SourceFormat::Vdi => qemu::measure(program, source, format.as_str())?,
     };
 
     let required = required.checked_add(STORAGE_MARGIN).context("Storage size overflow")?;
@@ -34,20 +34,19 @@ pub(super) fn import(repository: &ImageRepository, request: ImportImageRequest, 
 
     let staging = tempfile::tempdir_in(repository.root())?;
     let directory = staging.path().join("image");
-
     fs::create_dir(&directory)?;
 
     let target = directory.join("image.qcow2");
 
     match format {
         SourceFormat::Qcow2 => copy_image(source, &target)?,
-        SourceFormat::Vdi => qemu::convert(source, &target, format.as_str())?,
+        SourceFormat::Vdi => qemu::convert(program, source, &target, format.as_str())?,
     }
 
     validation::validate_qcow2(&target)?;
-    qemu::check(&target)?;
+    qemu::check(program, &target)?;
 
-    let virtual_size = qemu::inspect(&target)?;
+    let virtual_size = qemu::inspect(program, &target)?;
     ensure!(virtual_size == source_virtual_size, "Virtual disk size mismatch after import");
 
     let file_size = fs::metadata(&target)?.len();
@@ -65,14 +64,15 @@ pub(super) fn import(repository: &ImageRepository, request: ImportImageRequest, 
         id: request.id,
         details: request.details,
         format: ImageFormat::Qcow2,
-        file_size_bytes: file_size,
         virtual_size_bytes: virtual_size,
+        file_size_bytes: file_size,
         sha256,
         created_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
     };
 
     repository.save(&directory, &metadata)?;
     repository.publish(&directory, &metadata.id)?;
+
     Ok(metadata)
 }
 

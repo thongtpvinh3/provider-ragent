@@ -2,7 +2,6 @@ mod model;
 mod repository;
 mod service;
 mod lifecycle;
-mod config;
 mod image;
 mod network;
 

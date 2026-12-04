@@ -1,3 +1,6 @@
+pub mod config;
+pub mod bootstrap;
+pub mod tools;
 pub mod compute;
 pub mod host;
 pub mod storage;

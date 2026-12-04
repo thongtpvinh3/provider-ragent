@@ -10,6 +10,9 @@ pub fn create(agent: &mut Agent, request: CreateVmRequest) -> Result<VirtualMach
 }
 
 pub fn create_with_monitoring(agent: &mut Agent, request: CreateVmRequest, monitoring: Option<GuestMonitoringConfig>) -> Result<VirtualMachine> {
+    let qemu = agent.tools().qemu_img()?;
+    let iso = agent.tools().iso_generator()?;
+
     let id = Uuid::new_v4();
     let config = validation::validate(agent, id, &request, monitoring)?;
 
@@ -25,8 +28,8 @@ pub fn create_with_monitoring(agent: &mut Agent, request: CreateVmRequest, monit
     let mut define_attempted = false;
 
     let result = (|| -> Result<()> {
-        let seed = cloudinit::prepare(&dir, &config.cloudinit)?;
-        let disk = storage::prepare(&config.source, &dir, record.request.resources.disk_gib, config.format)?;
+        let seed = cloudinit::prepare(&iso, &dir, &config.cloudinit)?;
+        let disk = storage::prepare(&qemu, &config.source, &dir, record.request.resources.disk_gib, config.format)?;
 
         define_attempted = true;
 

@@ -1,26 +1,23 @@
 use anyhow::{ensure, Context, Result};
-use std::net::Ipv4Addr;
+use std::{net::Ipv4Addr, path::Path};
 use uuid::Uuid;
 use crate::network::PortForwardRule;
 use super::command::execute;
 
 const RULE_PREFIX: &str = "cc-";
 
-/* Tương ứng lệnh: list vms */
-pub(super) fn ensure_nat() -> Result<()> {
-    execute(&["list", "vms"])?;
+pub(super) fn ensure_nat(program: &Path) -> Result<()> {
+    execute(program, &["list", "vms"])?;
     Ok(())
 }
 
-/* Tương ứng lệnh: modifyvm --nic1 nat */
-pub(super) fn configure_nat(id: &str) -> Result<()> {
-    execute(&["modifyvm", id, "--nic1", "nat", "--nic-type1", "82540EM", "--cable-connected1", "on"])?;
+pub(super) fn configure_nat(program: &Path, id: &str) -> Result<()> {
+    execute(program, &["modifyvm", id, "--nic1", "nat", "--nic-type1", "82540EM", "--cable-connected1", "on"])?;
     Ok(())
 }
 
-/* Tương ứng lệnh: guestproperty get */
-pub(super) fn guest_ipv4(id: Uuid) -> Result<Vec<Ipv4Addr>> {
-    let output = execute(&["guestproperty", "get", &id.to_string(), "/VirtualBox/GuestInfo/Net/0/V4/IP"])?;
+pub(super) fn guest_ipv4(program: &Path, id: Uuid) -> Result<Vec<Ipv4Addr>> {
+    let output = execute(program, &["guestproperty", "get", &id.to_string(), "/VirtualBox/GuestInfo/Net/0/V4/IP"])?;
 
     match output.strip_prefix("Value:") {
         Some(value) => Ok(vec![value.trim().parse()?]),
@@ -28,9 +25,8 @@ pub(super) fn guest_ipv4(id: Uuid) -> Result<Vec<Ipv4Addr>> {
     }
 }
 
-/* Tương ứng lệnh: showvminfo --machinereadable */
-pub(super) fn port_forwards(id: Uuid) -> Result<Vec<PortForwardRule>> {
-    let output = execute(&["showvminfo", &id.to_string(), "--machinereadable"])?;
+pub(super) fn port_forwards(program: &Path, id: Uuid) -> Result<Vec<PortForwardRule>> {
+    let output = execute(program, &["showvminfo", &id.to_string(), "--machinereadable"])?;
     let mut rules = Vec::new();
 
     ensure!(output.lines().any(|line| line == "nic1=\"nat\""), "NIC 1 is not configured for NAT");
@@ -56,16 +52,14 @@ pub(super) fn port_forwards(id: Uuid) -> Result<Vec<PortForwardRule>> {
     Ok(rules)
 }
 
-/* Tương ứng lệnh: modifyvm --nat-pf1 */
-pub(super) fn add_port_forward(id: Uuid, rule: &PortForwardRule) -> Result<()> {
+pub(super) fn add_port_forward(program: &Path, id: Uuid, rule: &PortForwardRule) -> Result<()> {
     let value = format!("{RULE_PREFIX}{},tcp,{},{},,{}", rule.name, rule.host_ip, rule.host_port, rule.guest_port);
-    execute(&["modifyvm", &id.to_string(), "--nat-pf1", &value])?;
+    execute(program, &["modifyvm", &id.to_string(), "--nat-pf1", &value])?;
     Ok(())
 }
 
-/* Tương ứng lệnh: modifyvm --nat-pf1 delete */
-pub(super) fn remove_port_forward(id: Uuid, name: &str) -> Result<()> {
+pub(super) fn remove_port_forward(program: &Path, id: Uuid, name: &str) -> Result<()> {
     let name = format!("{RULE_PREFIX}{name}");
-    execute(&["modifyvm", &id.to_string(), "--nat-pf1", "delete", &name])?;
+    execute(program, &["modifyvm", &id.to_string(), "--nat-pf1", "delete", &name])?;
     Ok(())
 }

@@ -10,4 +10,4 @@ mod virtualbox;
 
 pub use model::{HypervisorType, VmState};
 pub use driver::Hypervisor;
-pub use service::detect;
+pub use service::{detect, detect_with_tools};

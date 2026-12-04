@@ -16,7 +16,7 @@ pub fn render(config: &CloudInitConfig) -> Result<CloudInitFiles> {
 }
 
 /* Tạo Seed ISO từ một cấu hình tùy chỉnh đầy đủ */
-pub fn prepare(dir: &Path, config: &CloudInitConfig) -> Result<PathBuf> {
+pub fn prepare(program: &Path, dir: &Path, config: &CloudInitConfig) -> Result<PathBuf> {
     ensure!(dir.is_dir(), "Invalid VM directory");
 
     let dir = std::path::absolute(dir)?;
@@ -37,7 +37,7 @@ pub fn prepare(dir: &Path, config: &CloudInitConfig) -> Result<PathBuf> {
     }
 
     let seed = staging.path().join("seed.iso");
-    iso::generate(&source, &seed)?;
+    iso::generate(program, &source, &seed)?;
 
     let mut output = tempfile::NamedTempFile::new_in(&dir)?;
     io::copy(&mut File::open(&seed)?, output.as_file_mut())?;
@@ -55,7 +55,7 @@ pub fn prepare(dir: &Path, config: &CloudInitConfig) -> Result<PathBuf> {
 }
 
 /* Cung cấp một interface đơn giản cho nghiệp vụ cấp phát VM với cấu hình mặc định */
-pub fn generate(dir: &Path, id: Uuid, hostname: &str, ssh_public_key: &str) -> Result<PathBuf> {
+pub fn generate(program: &Path, dir: &Path, id: Uuid, hostname: &str, ssh_public_key: &str) -> Result<PathBuf> {
     let config = CloudInitConfig::new(id, hostname.to_string(), ssh_public_key.to_string());
-    prepare(dir, &config)
+    prepare(program, dir, &config)
 }

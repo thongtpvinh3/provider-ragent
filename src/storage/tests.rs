@@ -54,20 +54,18 @@ fn test_invalid_disk_size() {
 fn test_disk_provisioning() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("base.qcow2");
+    let program = crate::tools::Tools::default().qemu_img().unwrap();
 
-    super::qemu::execute(&[
-        "create", "-f", "qcow2",
-        source.to_str().unwrap(), "1G",
-    ]).unwrap();
+    super::qemu::execute(&program, &["create", "-f", "qcow2", source.to_str().unwrap(), "1G"]).unwrap();
 
     for format in [DiskFormat::Qcow2, DiskFormat::Vdi] {
-        let target = prepare(&source, temp.path(), 2, format).unwrap();
-        let info = inspect(&target, format).unwrap();
+        let target = prepare(&program, &source, temp.path(), 2, format).unwrap();
+        let info = inspect(&program, &target, format).unwrap();
 
         assert_eq!(info.virtual_size_bytes, gib_to_bytes(2).unwrap());
         assert_eq!(info.format, format);
         assert!(target.is_file());
     }
 
-    assert_eq!(virtual_size(&source).unwrap(), gib_to_bytes(1).unwrap());
+    assert_eq!(virtual_size(&program, &source).unwrap(), gib_to_bytes(1).unwrap());
 }

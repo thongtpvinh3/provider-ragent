@@ -29,7 +29,8 @@ fn test_invalid_key() {
 #[ignore]
 fn test_seed_iso() {
     let temp = tempfile::tempdir().unwrap();
-    let path = prepare(temp.path(), &config()).unwrap();
+    let program = crate::tools::Tools::default().iso_generator().unwrap();
+    let path = prepare(&program, temp.path(), &config()).unwrap();
 
     assert!(path.is_file());
     assert!(std::fs::metadata(&path).unwrap().len() > 0);

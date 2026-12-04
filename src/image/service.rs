@@ -3,18 +3,20 @@ use std::{fs, path::{Path, PathBuf}};
 use super::{checksum, importer, qemu, validation, sync};
 use super::model::{ImageDetails, ImageMetadata, ImportImageRequest, SyncReport};
 use super::repository::ImageRepository;
+use crate::tools::Tools;
 
 pub struct ImageService {
     repository: ImageRepository,
+    tools: Tools,
 }
 
 impl ImageService {
-    pub fn open(root: &Path) -> Result<Self> {
-        Ok(Self { repository: ImageRepository::open(root)? })
+    pub fn open(root: &Path, tools: Tools) -> Result<Self> {
+        Ok(Self { repository: ImageRepository::open(root)?, tools })
     }
 
     pub fn import(&mut self, request: ImportImageRequest, source: &Path) -> Result<ImageMetadata> {
-        importer::import(&self.repository, request, source)
+        importer::import(&self.tools.qemu_img()?, &self.repository, request, source)
     }
 
     pub fn get(&self, id: &str) -> Result<ImageMetadata> {
@@ -57,9 +59,12 @@ impl ImageService {
         ensure!(fs::metadata(&path)?.len() == metadata.file_size_bytes, "Image size mismatch");
         checksum::verify_sha256(&path, &metadata.sha256)?;
         validation::validate_qcow2(&path)?;
-        qemu::check(&path)?;
 
-        ensure!(qemu::inspect(&path)? == metadata.virtual_size_bytes, "Virtual size mismatch");
+        let program = self.tools.qemu_img()?;
+        qemu::check(&program, &path)?;
+
+        ensure!(qemu::inspect(&program, &path)? == metadata.virtual_size_bytes, "Virtual size mismatch");
+
         Ok(())
     }
 

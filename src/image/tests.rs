@@ -23,7 +23,7 @@ fn test_invalid_image_id() {
 #[test]
 fn test_empty_repository() {
     let temp = tempfile::tempdir().unwrap();
-    let service = ImageService::open(temp.path()).unwrap();
+    let service = ImageService::open(temp.path(), Default::default()).unwrap();
 
     assert!(service.list().unwrap().is_empty());
 }
@@ -34,12 +34,11 @@ fn test_image_import() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("base.qcow2");
 
-    let status = std::process::Command::new(super::qemu::executable())
-        .args(["create", "-f", "qcow2"]).arg(&source).arg("1G").status().unwrap();
-
+    let program = crate::tools::Tools::default().qemu_img().unwrap();
+    let status = std::process::Command::new(program).args(["create", "-f", "qcow2"]).arg(&source).arg("1G").status().unwrap();
     assert!(status.success());
 
-    let mut service = ImageService::open(&temp.path().join("images")).unwrap();
+    let mut service = ImageService::open(&temp.path().join("images"), Default::default()).unwrap();
 
     let request = ImportImageRequest {
         id: "ubuntu-24".into(),

@@ -59,7 +59,7 @@ impl Hypervisor for MockDriver {
 
 pub(crate) fn setup(state: VmState, complete: bool) -> (tempfile::TempDir, Agent, Uuid) {
     let temp = tempfile::tempdir().unwrap();
-    let agent = Agent::open_with_driver(temp.path(), Box::new(MockDriver(Mutex::new(state)))).unwrap();
+    let agent = Agent::open_with_driver(temp.path(), Box::new(MockDriver(Mutex::new(state))), Default::default(), Default::default()).unwrap();
 
     let request = CreateVmRequest {
         name: "worker".into(),

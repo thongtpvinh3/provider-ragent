@@ -1,19 +1,19 @@
 use anyhow::Result;
-use std::path::Path;
 use sysinfo::{Networks, System};
 use uuid::Uuid;
 use crate::{compute::Agent, host, hypervisor};
 use crate::hypervisor::VmState;
 use super::model::{Batch, WriteRequest};
+use crate::bootstrap::Runtime;
 
 const MIB: f64 = 1048576.0;
 const GIB: f64 = 1073741824.0;
 
-pub(super) fn collect(root: &Path, provider_id: Uuid, timestamp: i64, system: &mut System, networks: &mut Networks) -> Result<WriteRequest> {
+pub(super) fn collect(runtime: &Runtime, provider_id: Uuid, timestamp: i64, system: &mut System, networks: &mut Networks) -> Result<WriteRequest> {
     system.refresh_cpu_usage();
     networks.refresh(true);
 
-    let info = host::info(&root.join("instances"))?;
+    let info = host::info(&runtime.data_dir.join("instances"))?;
     let mut batch = Batch::new(provider_id, timestamp);
 
     batch.add("cockpit_agent_up", 1.0);
@@ -39,10 +39,10 @@ pub(super) fn collect(root: &Path, provider_id: Uuid, timestamp: i64, system: &m
         batch.add_with_labels("cockpit_host_network_transmit_bytes_total", data.total_transmitted() as f64, &[("interface", name.as_str())]);
     }
 
-    let healthy = hypervisor::detect().and_then(|driver| driver.check()).is_ok();
+    let healthy = hypervisor::detect_with_tools(&runtime.tools).and_then(|driver| driver.check()).is_ok();
     batch.add("cockpit_hypervisor_up", if healthy { 1.0 } else { 0.0 });
 
-    match collect_inventory(root, &mut batch) {
+    match collect_inventory(runtime, &mut batch) {
         Ok(()) => batch.add("cockpit_agent_inventory_up", 1.0),
         Err(error) => {
             batch.add("cockpit_agent_inventory_up", 0.0);
@@ -53,8 +53,8 @@ pub(super) fn collect(root: &Path, provider_id: Uuid, timestamp: i64, system: &m
     Ok(batch.finish())
 }
 
-fn collect_inventory(root: &Path, batch: &mut Batch) -> Result<()> {
-    let agent = Agent::open(root)?;
+fn collect_inventory(runtime: &Runtime, batch: &mut Batch) -> Result<()> {
+    let agent = Agent::open(runtime)?;
     let resources = agent.resource_info()?;
     let instances = agent.list()?;
     let images = agent.list_images()?;
