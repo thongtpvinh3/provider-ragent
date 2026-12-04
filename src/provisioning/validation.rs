@@ -2,10 +2,11 @@ use anyhow::{ensure, Result};
 use std::path::PathBuf;
 use uuid::Uuid;
 use crate::{cloudinit, network, storage};
-use crate::cloudinit::{CloudInitConfig, GuestOs};
+use crate::cloudinit::{CloudInitConfig, GuestOs, GuestMonitoringConfig};
 use crate::compute::{Agent, CreateVmRequest};
 use crate::hypervisor::{HypervisorType, VmState};
 use crate::storage::DiskFormat;
+
 
 pub(super) struct PreparedConfig {
     pub cloudinit: CloudInitConfig,
@@ -13,7 +14,7 @@ pub(super) struct PreparedConfig {
     pub format: DiskFormat,
 }
 
-pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest) -> Result<PreparedConfig> {
+pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monitoring: Option<GuestMonitoringConfig>) -> Result<PreparedConfig> {
     let image = agent.get_image(&request.image)?;
     let driver = agent.driver();
 
@@ -26,6 +27,13 @@ pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest) -> Re
     };
 
     config.packages = request.packages.clone();
+
+    if let Some(monitoring) = monitoring {
+        ensure!(!monitoring.allow_host_loopback || driver.kind() == HypervisorType::VirtualBox, "Host loopback access requires VirtualBox");
+
+        config.install_monitoring = false;
+        config.guest_monitoring = Some(monitoring);
+    }
 
     cloudinit::validate(&config)?;
 

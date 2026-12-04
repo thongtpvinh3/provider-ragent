@@ -13,6 +13,9 @@ struct Config {
     control_plane_url: Option<String>,
     prometheus_url: Option<String>,
     monitoring_provider_id: Option<uuid::Uuid>,
+    monitoring_golden_images: Vec<String>,
+    guest_prometheus_url: Option<String>,
+    guest_allow_host_loopback: bool,
 }
 
 /* 	Đọc file agent.json */
@@ -166,6 +169,23 @@ pub(super) fn control_plane_url() -> Result<String> {
     let server = config.control_plane_url.context("Missing control_plane_url in agent.json")?;
     ensure!(!server.trim().is_empty(), "Invalid Control Plane URL");
     Ok(server.trim().to_string())
+}
+
+pub(super) fn guest_monitoring(image_id: &str) -> Result<Option<provider_ragent::cloudinit::GuestMonitoringConfig>> {
+    let (config, _) = load_config()?;
+
+    if !config.monitoring_golden_images.iter().any(|id| id == image_id) {
+        return Ok(None);
+    }
+
+    let provider_id = config.monitoring_provider_id.context("Missing monitoring_provider_id")?;
+    let prometheus_url = config.guest_prometheus_url.context("Missing guest_prometheus_url")?;
+
+    Ok(Some(provider_ragent::cloudinit::GuestMonitoringConfig {
+        provider_id,
+        prometheus_url,
+        allow_host_loopback: config.guest_allow_host_loopback,
+    }))
 }
 
 pub(super) unsafe fn init() -> Result<(BTreeMap<&'static str, PathBuf>, Option<String>)> {

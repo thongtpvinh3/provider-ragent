@@ -10,7 +10,7 @@ mod iso;
 #[cfg(test)]
 mod tests;
 
-pub use model::{CloudInitConfig, CloudInitFiles, GuestOs, NetworkConfig};
+pub use model::{CloudInitConfig, CloudInitFiles, GuestOs, NetworkConfig, GuestMonitoringConfig};
 pub use service::{generate, prepare, render};
 pub use validation::validate;
 pub use monitoring::METRICS_PORT;

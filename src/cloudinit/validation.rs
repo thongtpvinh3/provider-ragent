@@ -25,6 +25,10 @@ pub fn validate(config: &CloudInitConfig) -> Result<()> {
         validate_mac(mac_address)?;
     }
 
+    if let Some(monitoring) = &config.guest_monitoring {
+        super::monitoring::validate_remote_write(monitoring)?;
+    }
+
     Ok(())
 }
 

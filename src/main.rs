@@ -125,7 +125,8 @@ fn main() -> Result<()> {
 
         ["vm", "create", file] => {
             let request: CreateVmRequest = read_json(file)?;
-            print(provisioning::create(&mut agent, request)?)
+            let monitoring = bootstrap::guest_monitoring(&request.image)?;
+            print(provisioning::create_with_monitoring(&mut agent, request, monitoring)?)
         }
 
         ["vm", "list"] => print(agent.list()?),

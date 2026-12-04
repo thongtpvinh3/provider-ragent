@@ -44,4 +44,8 @@ pub trait Hypervisor: Send + Sync {
     fn remove_port_forward(&self, _id: Uuid, _name: &str) -> Result<()> {
         bail!("Port forwarding is not supported")
     }
+
+    fn enable_host_loopback(&self, _id: Uuid) -> Result<()> {
+        bail!("Host loopback access is not supported")
+    }
 }

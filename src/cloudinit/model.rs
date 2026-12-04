@@ -21,6 +21,14 @@ pub enum NetworkConfig {
     },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuestMonitoringConfig {
+    pub provider_id: Uuid,
+    pub prometheus_url: String,
+    #[serde(default)]
+    pub allow_host_loopback: bool,
+}
+
 /* Toàn bộ yêu cầu khởi tạo Guest OS */
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CloudInitConfig {
@@ -35,6 +43,8 @@ pub struct CloudInitConfig {
     pub network: NetworkConfig,
     #[serde(default = "enabled")]
     pub install_monitoring: bool,
+    #[serde(default)]
+    pub guest_monitoring: Option<GuestMonitoringConfig>,
     #[serde(default = "enabled")]
     pub grow_root: bool,
 }
@@ -61,6 +71,7 @@ impl CloudInitConfig {
             packages: Vec::new(), // Danh sách phần mềm cần cài đặt thêm
             network: NetworkConfig::Auto, // Cấu hình mạng Guest
             install_monitoring: true, // Có cài Node Exporter hay không
+            guest_monitoring: None,
             grow_root: true, // Có tự động mở rộng root filesystem hay không
         }
     }

@@ -72,4 +72,10 @@ impl Hypervisor for VirtualBox {
     fn remove_port_forward(&self, id: Uuid, name: &str) -> Result<()> {
         network::remove_port_forward(id, name)
     }
+
+    fn enable_host_loopback(&self, id: Uuid) -> Result<()> {
+        anyhow::ensure!(self.state(id)? == VmState::Stopped, "VM must be stopped");
+        command::execute(&["modifyvm", &id.to_string(), "--nat-localhostreachable1", "on"])?;
+        Ok(())
+    }
 }

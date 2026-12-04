@@ -10,8 +10,18 @@ use super::monitoring;
 pub(super) fn generate(config: &CloudInitConfig) -> Result<String> {
     let mut packages: BTreeSet<String> = config.packages.iter().cloned().collect();
     let mut commands: Vec<Vec<String>> = Vec::new();
+    let mut files = Vec::new();
 
-    if config.install_monitoring {
+    if let Some(remote) = &config.guest_monitoring {
+        files.push(json!({
+            "path": "/etc/alloy/config.alloy",
+            "owner": "root:root",
+            "permissions": "0644",
+            "content": monitoring::alloy_config(config, remote)?
+        }));
+
+        commands.extend(monitoring::golden_commands());
+    } else if config.install_monitoring {
         packages.insert(monitoring::package(config.guest_os).to_string());
         commands.extend(monitoring::commands(config.guest_os));
     }
@@ -34,6 +44,7 @@ pub(super) fn generate(config: &CloudInitConfig) -> Result<String> {
             "devices": ["/"]
         },
         "resize_rootfs": config.grow_root,
+        "write_files": files,
         "runcmd": commands
     });
 

@@ -1,12 +1,17 @@
 use anyhow::Result;
 use uuid::Uuid;
 use crate::{cloudinit, network, storage};
+use crate::cloudinit::GuestMonitoringConfig;
 use crate::compute::{Agent, CreateVmRequest, VmRecord, VirtualMachine};
 use super::{validation, rollback};
 
 pub fn create(agent: &mut Agent, request: CreateVmRequest) -> Result<VirtualMachine> {
+    create_with_monitoring(agent, request, None)
+}
+
+pub fn create_with_monitoring(agent: &mut Agent, request: CreateVmRequest, monitoring: Option<GuestMonitoringConfig>) -> Result<VirtualMachine> {
     let id = Uuid::new_v4();
-    let config = validation::validate(agent, id, &request)?;
+    let config = validation::validate(agent, id, &request, monitoring)?;
 
     network::prepare(agent.driver(), request.network)?;
 
@@ -26,6 +31,10 @@ pub fn create(agent: &mut Agent, request: CreateVmRequest) -> Result<VirtualMach
         define_attempted = true;
 
         agent.driver().define(id, record.request.resources, &disk, &seed, &dir)?;
+
+        if config.cloudinit.guest_monitoring.as_ref().is_some_and(|value| value.allow_host_loopback) {
+            agent.driver().enable_host_loopback(id)?;
+        }
 
         for rule in &record.request.port_forwards {
             network::add(agent.driver(), id, rule)?;
