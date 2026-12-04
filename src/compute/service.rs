@@ -111,14 +111,15 @@ impl Agent {
     /* Xóa VM khỏi Hypervisor và giải phóng dữ liệu cục bộ liên quan đến VM */
     pub fn delete(&mut self, id: Uuid) -> Result<()> {
         self.repository.find(id)?;
-
         match self.driver.state(id)? {
-            VmState::Stopped => self.driver.delete(id)?,
+            VmState::Stopped => {
+                self.driver.delete(id).context("Cannot delete VM from Hypervisor")?;
+                ensure!(self.driver.state(id)? == VmState::Missing, "VM still exists after deletion");
+            }
             VmState::Missing => (),
             _ => anyhow::bail!("VM must be stopped before deletion"),
         }
-
-        self.repository.delete(id)
+        self.repository.delete(id).context("Cannot remove local VM data")
     }
 
     pub(crate) fn driver(&self) -> &dyn Hypervisor {

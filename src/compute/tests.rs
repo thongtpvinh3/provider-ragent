@@ -5,6 +5,8 @@ use crate::hypervisor::{Hypervisor, HypervisorType, VmState};
 use crate::resource::Resources;
 use crate::storage::DiskFormat;
 use super::{Agent, CreateVmRequest, VmRecord};
+use std::time::Duration;
+use super::lifecycle::wait_for_state;
 
 struct MockDriver(Mutex<VmState>);
 
@@ -126,4 +128,86 @@ fn test_referenced_image() {
     let error = agent.delete_image("ubuntu-24").unwrap_err();
 
     assert!(error.to_string().contains("Image is referenced"));
+}
+
+#[test]
+fn test_start_idempotent() {
+    let (_temp, mut agent, id) = setup(VmState::Stopped, true);
+    agent.start(id).unwrap();
+    agent.start(id).unwrap();
+    assert_eq!(agent.get(id).unwrap().state, VmState::Running);
+}
+
+#[test]
+fn test_stop_idempotent() {
+    let (_temp, mut agent, id) = setup(VmState::Running, true);
+    agent.stop(id).unwrap();
+    agent.stop(id).unwrap();
+    assert_eq!(agent.get(id).unwrap().state, VmState::Stopped);
+}
+
+#[test]
+fn test_wait_for_state_immediate() {
+    let result = wait_for_state(Uuid::new_v4(), VmState::Running, Duration::ZERO, || Ok(VmState::Running));
+    assert!(result.is_ok());
+}
+
+#[test]
+fn test_wait_for_state_transition() {
+    let mut states = [VmState::Running, VmState::Other, VmState::Stopped].into_iter();
+
+    let result = wait_for_state(Uuid::new_v4(), VmState::Stopped, Duration::from_secs(5), || Ok(states.next().unwrap_or(VmState::Stopped)));
+
+    assert!(result.is_ok());
+    assert_eq!(states.next(), None);
+}
+
+#[test]
+fn test_wait_for_state_timeout() {
+    let result = wait_for_state(Uuid::new_v4(), VmState::Stopped, Duration::ZERO, || Ok(VmState::Running));
+
+    assert!(result.unwrap_err().to_string().contains("Timeout"));
+}
+
+#[test]
+fn test_wait_for_state_missing() {
+    let result = wait_for_state(Uuid::new_v4(), VmState::Running, Duration::from_secs(30), || Ok(VmState::Missing));
+
+    assert!(result.unwrap_err().to_string().contains("missing"));
+}
+
+#[test]
+fn test_wait_for_state_query_error() {
+    let result = wait_for_state(Uuid::new_v4(), VmState::Running, Duration::from_secs(30), || bail!("Hypervisor unavailable"));
+
+    assert!(result.unwrap_err().to_string().contains("Cannot query state"));
+}
+
+#[test]
+fn test_delete_stopped_vm() {
+    let (_temp, mut agent, id) = setup(VmState::Stopped, true);
+
+    agent.delete(id).unwrap();
+
+    assert_eq!(agent.driver().state(id).unwrap(), VmState::Missing);
+    assert!(agent.repository().find(id).is_err());
+    assert_eq!(agent.reserved(None).unwrap(), Resources::default());
+}
+
+#[test]
+fn test_delete_missing_vm() {
+    let (_temp, mut agent, id) = setup(VmState::Missing, true);
+
+    agent.delete(id).unwrap();
+
+    assert!(agent.repository().find(id).is_err());
+    assert_eq!(agent.reserved(None).unwrap(), Resources::default());
+}
+
+#[test]
+fn test_delete_unknown_vm() {
+    let (_temp, mut agent, id) = setup(VmState::Other, true);
+
+    assert!(agent.delete(id).is_err());
+    assert!(agent.repository().find(id).is_ok());
 }
