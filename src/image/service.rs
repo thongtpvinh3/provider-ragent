@@ -56,12 +56,20 @@ impl ImageService {
         let metadata = self.get(id)?;
         let path = self.repository.resolve(id)?;
 
+        eprintln!("[INFO] [Image] Checking file size of {}", metadata.id);
         ensure!(fs::metadata(&path)?.len() == metadata.file_size_bytes, "Image size mismatch");
+        eprintln!("[INFO] [Image] Verifying SHA-256 checksum of {}", metadata.id);
+
         checksum::verify_sha256(&path, &metadata.sha256)?;
+        eprintln!("[INFO] [Image] Validating QCOW2 header");
+
         validation::validate_qcow2(&path)?;
 
         let program = self.tools.qemu_img()?;
+        eprintln!("[INFO] [Image] Checking QCOW2 image integrity");
+
         qemu::check(&program, &path)?;
+        eprintln!("[INFO] [Image] Verifying virtual disk size");
 
         ensure!(qemu::inspect(&program, &path)? == metadata.virtual_size_bytes, "Virtual size mismatch");
 

@@ -55,9 +55,13 @@ impl RemoteWriter {
             if let Some(token) = &self.token {
                 request = request.bearer_auth(token);
             }
-
             let error = match request.send() {
-                Ok(response) if response.status().is_success() => return Ok(()),
+                Ok(response) if response.status().is_success() => {
+                    if delay > 1 {
+                        eprintln!("[INFO] [Monitoring/RemoteWrite] Retry succeeded: HTTP {}", response.status());
+                    }
+                    return Ok(());
+                }
                 Ok(response) if response.status().is_server_error() || response.status() == StatusCode::TOO_MANY_REQUESTS => format!("Prometheus returned HTTP {}", response.status()),
                 Ok(response) => bail!("Prometheus rejected metrics: HTTP {}", response.status()),
                 Err(_) => "Cannot connect to Prometheus".to_string(),
@@ -66,6 +70,7 @@ impl RemoteWriter {
             if delay > 2 {
                 bail!("{error}");
             }
+            eprintln!("[WARN] [Monitoring/RemoteWrite] {error}; retrying in {delay}s");
 
             thread::sleep(Duration::from_secs(delay));
             delay *= 2;

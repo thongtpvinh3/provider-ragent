@@ -5,9 +5,15 @@ use crate::hypervisor::{Hypervisor, HypervisorType, VmState};
 use super::model::{NetworkInfo, NetworkMode};
 
 pub fn prepare(driver: &dyn Hypervisor, mode: NetworkMode) -> Result<()> {
+    eprintln!("[INFO] [Network] Preparing {mode:?} network for {:?}", driver.kind());
+
     match mode {
-        NetworkMode::Nat => driver.ensure_nat(),
+        NetworkMode::Nat => driver.ensure_nat()?,
     }
+
+    eprintln!("[INFO] [Network] Network preparation completed");
+
+    Ok(())
 }
 
 pub fn info(driver: &dyn Hypervisor, id: Uuid) -> Result<NetworkInfo> {
@@ -31,10 +37,12 @@ pub fn info(driver: &dyn Hypervisor, id: Uuid) -> Result<NetworkInfo> {
 }
 
 pub fn tcp_endpoints(driver: &dyn Hypervisor, id: Uuid, guest_port: u16) -> Result<Vec<SocketAddrV4>> {
+    eprintln!("[INFO] [Network] Resolving TCP endpoints for VM {id}, guest port {guest_port}");
+
     ensure!(guest_port > 0, "Invalid guest port");
     ensure!(driver.state(id)? == VmState::Running, "VM must be running");
 
-    let endpoints = match driver.kind() {
+    let endpoints: Vec<SocketAddrV4> = match driver.kind() {
         HypervisorType::Kvm => driver.guest_ipv4(id)?.into_iter()
             .map(|ip| SocketAddrV4::new(ip, guest_port))
             .collect(),
@@ -44,6 +52,13 @@ pub fn tcp_endpoints(driver: &dyn Hypervisor, id: Uuid, guest_port: u16) -> Resu
             .map(|rule| SocketAddrV4::new(rule.host_ip, rule.host_port))
             .collect(),
     };
+    eprintln!("[INFO] [Network] Found {} TCP endpoints", endpoints.len());
 
+    for endpoint in &endpoints {
+        eprintln!("[INFO] [Network] Endpoint: {endpoint}");
+    }
+    if endpoints.is_empty() {
+        eprintln!("[WARN] [Network] No TCP endpoints found for VM {id}, guest port {guest_port}");
+    }
     Ok(endpoints)
 }

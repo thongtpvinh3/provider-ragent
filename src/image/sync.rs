@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use reqwest::{StatusCode, Url, blocking::Client, redirect::Policy};
-use std::{collections::{HashMap, HashSet}, fs::File, io::{self, Read}, path::Path, time::Duration};
+use std::{collections::{HashMap, HashSet}, fs::File, io::{self, Read}, path::Path, time::{Duration, Instant}};
 use super::{ImageService, validation};
 use super::model::{ImageMetadata, ImportImageRequest, RemoteImage, SyncReport};
 
@@ -96,8 +96,14 @@ fn check_existing(local: &ImageMetadata, remote: &RemoteImage) -> Result<()> {
 
 /* Tải Image trực tiếp xuống disk */
 fn download(client: &Client, base: &Url, image: &RemoteImage, target: &Path) -> Result<()> {
+    let started = Instant::now();
     let directory = target.parent().context("Invalid download directory")?;
-    ensure!(fs2::available_space(directory)? >= image.size_bytes, "Insufficient storage for download");
+    let available = fs2::available_space(directory)?;
+
+    eprintln!("[INFO] [Image] Downloading {}: {} bytes", image.id, image.size_bytes);
+    eprintln!("[INFO] [Image] Available storage: {} bytes", available);
+
+    ensure!(available >= image.size_bytes, "Insufficient storage for download");
 
     let response = client.get(image_url(base, &image.file)?).send()?;
     ensure!(response.status() == StatusCode::OK, "Download failed: {}", response.status());
@@ -114,6 +120,7 @@ fn download(client: &Client, base: &Url, image: &RemoteImage, target: &Path) -> 
     ensure!(downloaded == image.size_bytes, "Image size mismatch: expected {}, received {}", image.size_bytes, downloaded);
 
     file.sync_all()?;
+    eprintln!("[INFO] [Image] Downloaded {} bytes for {} in {} ms", downloaded, image.id, started.elapsed().as_millis());
     Ok(())
 }
 
@@ -121,12 +128,16 @@ fn download(client: &Client, base: &Url, image: &RemoteImage, target: &Path) -> 
 pub(super) fn synchronize(service: &mut ImageService, directory: &Path, server: &str) -> Result<SyncReport> {
     let client = create_client()?;
     let base = parse_server(server)?;
+
+    eprintln!("[INFO] [Image] Fetching image catalog");
+
     let images = fetch_index(&client, &base)?;
     let existing: HashMap<String, ImageMetadata> = service.list()?.into_iter().map(|image| (image.id.clone(), image)).collect();
     let mut report = SyncReport::default();
 
-    eprintln!("Image format: QCOW2");
-    eprintln!("Available images: {}", images.len());
+    eprintln!("[INFO] [Image] Catalog format: QCOW2");
+    eprintln!("[INFO] [Image] Remote images: {}", images.len());
+    eprintln!("[INFO] [Image] Local images: {}", existing.len());
 
     for image in images {
         let result = (|| -> Result<()> {
@@ -134,6 +145,7 @@ pub(super) fn synchronize(service: &mut ImageService, directory: &Path, server: 
 
             if let Some(local) = existing.get(&request.id) {
                 check_existing(local, &image)?;
+                eprintln!("[INFO] [Image] Skipping {}: local metadata matches catalog", request.id);
                 report.skipped.push(request.id);
                 return Ok(());
             }
@@ -141,11 +153,9 @@ pub(super) fn synchronize(service: &mut ImageService, directory: &Path, server: 
             let staging = tempfile::Builder::new().prefix(".download-").tempdir_in(directory)?;
             let target = staging.path().join("download.qcow2");
 
-            eprintln!("Downloading {}", image.file);
             download(&client, &base, &image, &target)?;
             validation::validate_qcow2(&target)?;
 
-            eprintln!("Importing {}", image.id);
             let metadata = service.import(request, &target)?;
             report.imported.push(metadata.id);
 
@@ -153,7 +163,9 @@ pub(super) fn synchronize(service: &mut ImageService, directory: &Path, server: 
         })();
 
         if let Err(error) = result {
-            report.errors.push(format!("{}: {error:#}", image.id));
+            let message = format!("{}: {error:#}", image.id);
+            eprintln!("[WARN] [Image] Synchronization failed: {message:?}");
+            report.errors.push(message);
         }
     }
     Ok(report)

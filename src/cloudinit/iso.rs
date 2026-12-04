@@ -1,8 +1,8 @@
 /***
     Chịu trách nhiệm tạo Seed ISO trên Linux hoặc Windows
  */
-use anyhow::{ensure, Result};
-use std::{fs, path::Path, process::Command};
+use anyhow::{ensure, Context, Result};
+use std::{fs, path::Path, process::Command, time::Instant};
 use crate::command::{execute, ISO_TIMEOUT};
 
 pub(super) fn generate(program: &Path, source: &Path, target: &Path) -> Result<()> {
@@ -22,7 +22,16 @@ pub(super) fn generate(program: &Path, source: &Path, target: &Path) -> Result<(
         }
         _ => anyhow::bail!("Unsupported operating system"),
     }
-    execute(&mut command, ISO_TIMEOUT)?;
-    ensure!(fs::metadata(&target)?.len() > 0, "Empty seed ISO");
+
+    eprintln!("[INFO] [CloudInit] Executing ISO generator: {}", program.display());
+
+    let started = Instant::now();
+    execute(&mut command, ISO_TIMEOUT).context("Seed ISO generation failed")?;
+
+    let size = fs::metadata(&target)?.len();
+    ensure!(size > 0, "Empty seed ISO");
+
+    eprintln!("[INFO] [CloudInit] Seed ISO generated: {} bytes in {} ms", size, started.elapsed().as_millis());
+
     Ok(())
 }

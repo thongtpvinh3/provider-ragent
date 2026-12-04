@@ -7,12 +7,15 @@ use super::command::execute;
 const RULE_PREFIX: &str = "cc-";
 
 pub(super) fn ensure_nat(program: &Path) -> Result<()> {
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Checking VirtualBox accessibility before NAT configuration");
     execute(program, &["list", "vms"])?;
     Ok(())
 }
 
 pub(super) fn configure_nat(program: &Path, id: &str) -> Result<()> {
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Configuring NAT adapter for VM {id}");
     execute(program, &["modifyvm", id, "--nic1", "nat", "--nic-type1", "82540EM", "--cable-connected1", "on"])?;
+    eprintln!("[INFO] [Hypervisor/VirtualBox] NAT adapter configured for VM {id}");
     Ok(())
 }
 
@@ -54,12 +57,14 @@ pub(super) fn port_forwards(program: &Path, id: Uuid) -> Result<Vec<PortForwardR
 
 pub(super) fn add_port_forward(program: &Path, id: Uuid, rule: &PortForwardRule) -> Result<()> {
     let value = format!("{RULE_PREFIX}{},tcp,{},{},,{}", rule.name, rule.host_ip, rule.host_port, rule.guest_port);
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Adding NAT forwarding rule {:?} to VM {id}", rule.name);
     execute(program, &["modifyvm", &id.to_string(), "--nat-pf1", &value])?;
     Ok(())
 }
 
 pub(super) fn remove_port_forward(program: &Path, id: Uuid, name: &str) -> Result<()> {
     let name = format!("{RULE_PREFIX}{name}");
+    eprintln!("[INFO] [Hypervisor/VirtualBox] Removing NAT forwarding rule {name:?} from VM {id}");
     execute(program, &["modifyvm", &id.to_string(), "--nat-pf1", "delete", &name])?;
     Ok(())
 }

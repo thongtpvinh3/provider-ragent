@@ -82,7 +82,9 @@ impl Hypervisor for VirtualBox {
 
     fn enable_host_loopback(&self, id: Uuid) -> Result<()> {
         anyhow::ensure!(self.state(id)? == VmState::Stopped, "VM must be stopped");
+        eprintln!("[INFO] [Hypervisor/VirtualBox] Enabling host loopback access for VM {id}");
         command::execute(&self.tools.vbox_manage()?, &["modifyvm", &id.to_string(), "--nat-localhostreachable1", "on"])?;
+        eprintln!("[INFO] [Hypervisor/VirtualBox] Host loopback access enabled for VM {id}");
         Ok(())
     }
 }

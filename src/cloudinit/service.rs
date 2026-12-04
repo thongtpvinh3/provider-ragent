@@ -1,22 +1,33 @@
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::{fs, fs::File, io, path::{Path, PathBuf}};
+use std::time::Instant;
 use uuid::Uuid;
 use super::{metadata, userdata, network, validation, iso};
 use super::model::{CloudInitConfig, CloudInitFiles};
 
 /* sinh nội dung cấu hình */
 pub fn render(config: &CloudInitConfig) -> Result<CloudInitFiles> {
+    eprintln!("[INFO] [CloudInit] Validating configuration for VM {}", config.instance_id);
     validation::validate(config)?;
 
-    Ok(CloudInitFiles {
-        metadata: metadata::generate(config)?,
-        userdata: userdata::generate(config)?,
-        network_config: network::generate(&config.network)?,
-    })
+    let files = CloudInitFiles {
+        metadata: metadata::generate(config).context("Cannot generate meta-data")?,
+        userdata: userdata::generate(config).context("Cannot generate user-data")?,
+        network_config: network::generate(&config.network).context("Cannot generate network-config")?,
+    };
+
+    eprintln!("[INFO] [CloudInit] Configuration generated");
+    eprintln!("[INFO] [CloudInit] Guest monitoring: {}", if config.guest_monitoring.is_some() { "enabled" } else { "disabled" });
+    eprintln!("[INFO] [CloudInit] Custom network configuration: {}", if files.network_config.is_some() { "enabled" } else { "disabled" });
+
+    Ok(files)
 }
 
 /* Tạo Seed ISO từ một cấu hình tùy chỉnh đầy đủ */
 pub fn prepare(program: &Path, dir: &Path, config: &CloudInitConfig) -> Result<PathBuf> {
+    let started = Instant::now();
+    eprintln!("[INFO] [CloudInit] Preparing Seed ISO for VM {}", config.instance_id);
+
     ensure!(dir.is_dir(), "Invalid VM directory");
 
     let dir = std::path::absolute(dir)?;
@@ -28,16 +39,20 @@ pub fn prepare(program: &Path, dir: &Path, config: &CloudInitConfig) -> Result<P
     let staging = tempfile::tempdir_in(&dir)?;
     let source = staging.path().join("cloudinit");
 
-    fs::create_dir(&source)?;
-    fs::write(source.join("meta-data"), files.metadata)?;
-    fs::write(source.join("user-data"), files.userdata)?;
+    fs::create_dir(&source).context("Cannot create Cloud-init staging directory")?;
+    fs::write(source.join("meta-data"), files.metadata).context("Cannot write meta-data")?;
+    fs::write(source.join("user-data"), files.userdata).context("Cannot write user-data")?;
 
     if let Some(network) = files.network_config {
-        fs::write(source.join("network-config"), network)?;
+        fs::write(source.join("network-config"), network).context("Cannot write network-config")?;
     }
+
+    eprintln!("[INFO] [CloudInit] Configuration files written");
 
     let seed = staging.path().join("seed.iso");
     iso::generate(program, &source, &seed)?;
+
+    eprintln!("[INFO] [CloudInit] Saving Seed ISO");
 
     let mut output = tempfile::NamedTempFile::new_in(&dir)?;
     io::copy(&mut File::open(&seed)?, output.as_file_mut())?;
@@ -53,7 +68,10 @@ pub fn prepare(program: &Path, dir: &Path, config: &CloudInitConfig) -> Result<P
     }
 
     output.as_file().sync_all()?;
-    output.persist_noclobber(&target)?;
+    output.persist_noclobber(&target).context("Cannot save Seed ISO")?;
+
+    eprintln!("[INFO] [CloudInit] Seed ISO saved: {}", target.display());
+    eprintln!("[INFO] [CloudInit] Completed in {} ms", started.elapsed().as_millis());
 
     Ok(target)
 }

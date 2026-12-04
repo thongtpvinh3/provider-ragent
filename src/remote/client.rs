@@ -1,6 +1,6 @@
 use anyhow::{ensure, Context, Result};
 use reqwest::{blocking::Client, redirect::Policy, StatusCode, Url};
-use std::{io::Read, time::Duration};
+use std::{io::Read, time::{Duration, Instant}};
 use super::model::{Identity, RegistrationRequest, RegistrationResponse, HeartbeatRequest};
 
 pub(super) fn endpoint(server: &str, action: &str) -> Result<Url> {
@@ -35,6 +35,10 @@ pub(super) fn register(server: &str, token: &str, request: &RegistrationRequest)
     let url = endpoint(server, "register")?;
     let client = create_client(30)?;
 
+    eprintln!("[INFO] [Remote/HTTP] POST {url}");
+    eprintln!("[INFO] [Remote/HTTP] Registration timeout: 30s");
+
+    let started = Instant::now();
     let response = client.post(url)
         .bearer_auth(token)
         .header("Content-Type", "application/json")
@@ -42,18 +46,21 @@ pub(super) fn register(server: &str, token: &str, request: &RegistrationRequest)
         .send()
         .context("Cannot register with Control Plane")?;
 
+    eprintln!("[INFO] [Remote/HTTP] Received HTTP {} in {} ms", response.status(), started.elapsed().as_millis());
     ensure!(response.status() == StatusCode::CREATED, "Registration failed: HTTP {}", response.status());
 
     let mut data = Vec::new();
     response.take(16385).read_to_end(&mut data)?;
 
     ensure!(data.len() <= 16384, "Registration response is too large");
+    eprintln!("[INFO] [Remote/HTTP] Validating registration response");
 
     let result: RegistrationResponse = serde_json::from_slice(&data)
         .map_err(|_| anyhow::anyhow!("Invalid registration response"))?;
 
     ensure!(!result.provider_id.is_nil(), "Invalid Provider ID");
     ensure!(result.access_token.len() >= 32 && result.access_token.len() <= 4096 && result.access_token.bytes().all(|b| b.is_ascii_graphic()), "Invalid access token");
+    eprintln!("[INFO] [Remote/HTTP] Registration response validated");
 
     Ok(result)
 }

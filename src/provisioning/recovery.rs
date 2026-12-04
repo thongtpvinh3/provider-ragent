@@ -4,6 +4,7 @@ use uuid::Uuid;
 use crate::compute::Agent;
 use crate::hypervisor::VmState;
 use super::rollback;
+use std::time::Instant;
 
 /* 	Kết quả xử lý một VM */
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -43,13 +44,32 @@ impl RecoveryReport {
 
 /* Quét toàn bộ VM */
 pub fn recover(agent: &mut Agent, dry_run: bool) -> Result<RecoveryReport> {
-    agent.driver().check()?;
+    let started = Instant::now();
+    eprintln!("[INFO] [Provisioning] Starting VM recovery");
+    eprintln!("[INFO] [Provisioning] Recovery mode: {}", if dry_run { "dry-run" } else { "execute" });
 
+    agent.driver().check()?;
     let ids = agent.repository().ids()?;
     let scanned = ids.len();
-    let entries = ids.into_iter().filter_map(|id| recover_vm(agent, id, dry_run)).collect();
+    eprintln!("[INFO] [Provisioning] Found {scanned} VM records");
 
-    Ok(RecoveryReport { dry_run, scanned, entries })
+    let entries: Vec<RecoveryEntry> = ids.into_iter().filter_map(|id| recover_vm(agent, id, dry_run)).collect();
+
+    for entry in &entries {
+        match entry.action {
+            RecoveryAction::WouldRollback => eprintln!("[INFO] [Provisioning] VM {} can be rolled back", entry.id),
+            RecoveryAction::RolledBack => eprintln!("[INFO] [Provisioning] VM {} recovered successfully", entry.id),
+            RecoveryAction::Warning => eprintln!("[WARN] [Provisioning] VM {} requires manual inspection", entry.id),
+            RecoveryAction::Failed => eprintln!("[ERROR] [Provisioning] Recovery failed for VM {}", entry.id),
+        }
+    }
+    let report = RecoveryReport { dry_run, scanned, entries };
+    eprintln!("[INFO] [Provisioning] Scanned {} VM records, {} recovery entries", report.scanned, report.entries.len());
+    if report.has_issues() {
+        eprintln!("[WARN] [Provisioning] Recovery requires manual inspection");
+    }
+    eprintln!("[INFO] [Provisioning] Recovery scan completed in {} ms", started.elapsed().as_millis());
+    Ok(report)
 }
 
 /* Kiểm tra và xử lý một VM */

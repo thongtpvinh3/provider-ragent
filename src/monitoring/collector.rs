@@ -10,7 +10,7 @@ use super::model::{Batch, WriteRequest};
 const MIB: f64 = 1048576.0;
 const GIB: f64 = 1073741824.0;
 
-pub(super) fn collect(runtime: &Runtime, provider_id: Uuid, timestamp: i64, system: &mut System, networks: &mut Networks) -> Result<WriteRequest> {
+pub(super) fn collect(runtime: &Runtime, provider_id: Uuid, timestamp: i64, system: &mut System, networks: &mut Networks, inventory_up: &mut Option<bool>) -> Result<WriteRequest> {
     system.refresh_cpu_usage();
     networks.refresh(true);
 
@@ -48,13 +48,23 @@ pub(super) fn collect(runtime: &Runtime, provider_id: Uuid, timestamp: i64, syst
     batch.add("cockpit_hypervisor_up", if driver.is_ok() { 1.0 } else { 0.0 });
 
     match driver.and_then(|driver| collect_inventory(runtime, &info, driver.as_ref(), &mut batch)) {
-        Ok(()) => batch.add("cockpit_agent_inventory_up", 1.0),
+        Ok(()) => {
+            batch.add("cockpit_agent_inventory_up", 1.0);
+            match *inventory_up {
+                None => eprintln!("[INFO] [Monitoring/Collector] Inventory collection initialized"),
+                Some(false) => eprintln!("[INFO] [Monitoring/Collector] Inventory collection recovered"),
+                Some(true) => (),
+            }
+            *inventory_up = Some(true);
+        }
         Err(error) => {
             batch.add("cockpit_agent_inventory_up", 0.0);
-            eprintln!("Cannot collect inventory: {error:#}");
+            if *inventory_up != Some(false) {
+                eprintln!("[WARN] [Monitoring/Collector] Cannot collect inventory: {error:#}");
+            }
+            *inventory_up = Some(false);
         }
     }
-
     Ok(batch.finish())
 }
 
