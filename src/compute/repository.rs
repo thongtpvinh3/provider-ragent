@@ -43,26 +43,31 @@ impl VmRepository {
 
     /* 	Tìm VM theo UUID */
     pub fn find(&self, id: Uuid) -> Result<VmRecord> {
-        let data = fs::read(self.directory(id).join("record.json")).context("VM not found")?;
+        let data = fs::read(self.directory(id).join("record.json")).context("VM metadata not found")?;
         let record: VmRecord = serde_json::from_slice(&data)?;
         ensure!(record.id == id, "Invalid VM metadata");
         Ok(record)
     }
 
-    /* 	Lấy toàn bộ VM */
-    pub fn find_all(&self) -> Result<Vec<VmRecord>> {
-        let mut records = Vec::new();
-
+    pub fn ids(&self) -> Result<Vec<Uuid>> {
+        let mut ids = Vec::new();
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
-
             if entry.file_type()?.is_dir() {
                 if let Ok(id) = Uuid::parse_str(&entry.file_name().to_string_lossy()) {
-                    records.push(self.find(id)?);
+                    if entry.file_name().to_string_lossy() == id.to_string() {
+                        ids.push(id);
+                    }
                 }
             }
         }
-        Ok(records)
+        ids.sort_unstable();
+        Ok(ids)
+    }
+
+    /* 	Lấy toàn bộ VM */
+    pub fn find_all(&self) -> Result<Vec<VmRecord>> {
+        self.ids()?.into_iter().map(|id| self.find(id)).collect()
     }
 
     /* Xóa dữ liệu cục bộ của VM */

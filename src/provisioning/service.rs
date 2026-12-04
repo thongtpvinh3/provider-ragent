@@ -25,13 +25,10 @@ pub fn create_with_monitoring(agent: &mut Agent, request: CreateVmRequest, monit
     };
 
     let dir = agent.repository().create(&record)?;
-    let mut define_attempted = false;
 
     let result = (|| -> Result<()> {
         let seed = cloudinit::prepare(&iso, &dir, &config.cloudinit)?;
         let disk = storage::prepare(&qemu, &config.source, &dir, record.request.resources.disk_gib, config.format)?;
-
-        define_attempted = true;
 
         agent.driver().define(id, record.request.resources, &disk, &seed, &dir)?;
 
@@ -48,9 +45,9 @@ pub fn create_with_monitoring(agent: &mut Agent, request: CreateVmRequest, monit
     })();
 
     if let Err(error) = result {
-        return match rollback::execute(agent, id, define_attempted) {
+        return match rollback::execute(agent, id) {
             Ok(()) => Err(error.context(format!("Provisioning failed for VM {id}; rollback completed"))),
-            Err(rollback) => Err(error.context(format!("Provisioning failed for VM {id}; rollback failed: {rollback:#}"))),
+            Err(rollback) => Err(error.context(format!("Provisioning failed for VM {id}; rollback failed: {rollback:#}; use vm recover"))),
         };
     }
 

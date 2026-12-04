@@ -27,6 +27,7 @@ fn main() -> Result<()> {
         println!("image sync | list | get ID | search KEYWORD | update ID DETAILS_JSON | verify ID | delete ID");
         println!("vm create REQUEST_JSON | list | get ID | start ID | stop ID | delete ID | update ID CPU MEMORY_MIB");
         println!("vm network ID | endpoint ID PORT | check ID PORT | forward add ID RULE_JSON | forward remove ID NAME");
+        println!("vm recover [--dry-run]");
         println!("register | run | metrics");
         return Ok(());
     }
@@ -125,6 +126,17 @@ fn main() -> Result<()> {
 
         ["vm", "forward", "remove", id, name] => {
             agent.remove_port_forward(Uuid::parse_str(id)?, name)
+        }
+
+        ["vm", "recover"] | ["vm", "recover", "--dry-run"] => {
+            let dry_run = args.contains(&"--dry-run");
+            let report = provisioning::recover(&mut agent, dry_run)?;
+            let success = !report.has_issues();
+
+            print(report)?;
+            ensure!(success, "Recovery requires manual inspection");
+
+            Ok(())
         }
 
         _ => bail!("Invalid command. Use --help"),
