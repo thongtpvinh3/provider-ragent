@@ -11,6 +11,7 @@ use crate::compute::Agent;
 use crate::hypervisor::VmState;
 use crate::command::CommandInterrupted;
 use super::model::*;
+use crate::image::UnsupportedImageCapabilities;
 
 pub(super) fn execute(runtime: &Runtime, command: &RemoteCommand) -> CommandResult {
     let started = Instant::now();
@@ -79,7 +80,7 @@ fn dispatch(runtime: &Runtime, command: &RemoteCommand, action: CommandAction) -
         }),
         CommandAction::CreateVm => handle(command, true, |payload: CreateVmPayload| {
             let mut agent = Agent::open(runtime)?;
-            let monitoring = runtime.config.guest_monitoring(&runtime.data_dir, &payload.request.image)?;
+            let monitoring = runtime.config.guest_monitoring(&runtime.data_dir)?;
             provisioning::create_with_id(&mut agent, payload.vm_id, payload.request, monitoring)
         }),
     }
@@ -90,9 +91,9 @@ fn handle<T: DeserializeOwned, R: Serialize>(command: &RemoteCommand, mutating: 
         Ok(payload) => payload,
         Err(_) => return CommandResult::failed(ErrorCode::InvalidRequest, "Invalid command payload".into(), 0),
     };
-
     match operation(payload).and_then(|result| CommandResult::succeeded(result, 0)) {
         Ok(result) => result,
+        Err(error) if error.is::<UnsupportedImageCapabilities>() => CommandResult::failed(ErrorCode::InvalidRequest, error.to_string(), 0),
         Err(error) if mutating && error.is::<CommandInterrupted>() => CommandResult::unknown(ErrorCode::RecoveryRequired, "Execution interrupted; inspect VM state".into(), 0),
         Err(_) if mutating => CommandResult::unknown(ErrorCode::RecoveryRequired, "VM operation failed; inspect VM state".into(), 0),
         Err(_) => CommandResult::failed(ErrorCode::InternalError, "Cannot complete requested operation".into(), 0),

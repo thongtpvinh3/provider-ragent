@@ -1,5 +1,5 @@
 use anyhow::{ensure, Context, Result};
-use std::{fs::OpenOptions, thread, time::Duration};
+use std::{fs::OpenOptions, sync::Mutex, thread, time::Duration};
 use uuid::Uuid;
 use crate::bootstrap::Runtime;
 use super::{identity, executor, error, connection};
@@ -9,8 +9,11 @@ use super::journal::Journal;
 
 const POLL_INTERVAL: u64 = 1;
 
-/* Khởi tạo và duy trì vòng lặp Polling */
 pub fn run(runtime: &Runtime) -> Result<()> {
+    run_with_state(runtime, &Mutex::new(None), || Ok(()))
+}
+
+pub(super) fn run_with_state(runtime: &Runtime, current_command: &Mutex<Option<Uuid>>, mut check_runtime: impl FnMut() -> Result<()>) -> Result<()> {
     eprintln!("[INFO] [Remote/Polling] Loading Provider Identity");
 
     let identity = identity::load(&runtime.data_dir)?;
@@ -21,23 +24,35 @@ pub fn run(runtime: &Runtime) -> Result<()> {
     let lock = OpenOptions::new().create(true).truncate(false).read(true).write(true).open(path)?;
     fs2::FileExt::try_lock_exclusive(&lock).context("Command polling is already running")?;
     eprintln!("[INFO] [Remote/Polling] Command worker lock acquired");
+    eprintln!("[INFO] [Remote/Journal] Opening command journal");
 
-    eprintln!("[INFO] [Remote/Journal] Acquiring command journal lock");
     let mut journal = Journal::open(&runtime.data_dir, identity.provider_id)?;
     journal.ensure_ready()?;
+    eprintln!("[INFO] [Remote/Journal] Command journal ready");
 
-    eprintln!("[INFO] [Remote/Journal] Command journal lock acquired");
-
+    eprintln!("[INFO] [Remote/Polling] Initializing HTTP Client");
     let client = RemoteClient::new(&identity.control_plane_url, &identity.access_token, REQUEST_TIMEOUT)?;
 
     eprintln!("[INFO] [Remote/Polling] Provider ID: {}", identity.provider_id);
     eprintln!("[INFO] [Remote/Polling] Polling interval: {POLL_INTERVAL}s");
+    eprintln!("[INFO] [Remote/Polling] Command Worker initialized");
+
+    check_runtime()?;
+
     eprintln!("[INFO] [Remote/Polling] Command polling started");
+    eprintln!("[INFO] [Remote/Polling] Worker state: IDLE");
 
     loop {
-        if let Some(command) = retry("Claim command", || client.claim(identity.provider_id))? {
+        let command = retry("Claim command", || {
+            check_runtime()?;
+            client.claim(identity.provider_id)
+        })?;
+
+        if let Some(command) = command {
             let id = command.command_id;
             eprintln!("[INFO] [Remote/Polling] Processing command {id}");
+            *current_command.lock().map_err(|_| anyhow::anyhow!("Cannot update command state"))? = Some(id);
+            eprintln!("[INFO] [Remote/Polling] Worker state: BUSY, command: {id}");
 
             journal.received(&command)?;
             eprintln!("[INFO] [Remote/Polling] Acknowledging command {id}");
@@ -46,13 +61,16 @@ pub fn run(runtime: &Runtime) -> Result<()> {
             journal.executing(id)?;
             let result = executor::execute(runtime, &command);
             journal.completed(id, &result)?;
+
             eprintln!("[INFO] [Remote/Polling] Reporting result for command {id}");
             retry("Report command result", || client.result(id, &result))?;
-
             journal.reported(id)?;
-            eprintln!("[INFO] [Remote/Polling] Command {id} result delivered: {:?}", result.status);
 
+            eprintln!("[INFO] [Remote/Polling] Command {id} result delivered: {:?}", result.status);
             ensure!(result.status != CommandStatus::Unknown, "Command {id} requires reconciliation");
+
+            *current_command.lock().map_err(|_| anyhow::anyhow!("Cannot update command state"))? = None;
+            eprintln!("[INFO] [Remote/Polling] Worker state: IDLE");
         } else {
             thread::sleep(Duration::from_secs(POLL_INTERVAL));
         }

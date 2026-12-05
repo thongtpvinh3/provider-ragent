@@ -4,6 +4,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+import os
 
 
 BASE = "/api/v1/agent/"
@@ -30,7 +31,18 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(status, {"code": code, "message": message})
 
     def authorized(self, token):
-        return token is not None and secrets.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + token).encode())
+        authorization = self.headers.get("Authorization", "")
+        expected = "Bearer " + token if token is not None else ""
+        valid = token is not None and secrets.compare_digest(authorization.encode(), expected.encode())
+
+        self.log_message("[AUTH] Endpoint: %s", self.path)
+        self.log_message("[AUTH] Authorization header present: %s", bool(authorization))
+        self.log_message("[AUTH] Bearer scheme: %s", authorization.startswith("Bearer "))
+        self.log_message("[AUTH] Received header length: %d", len(authorization))
+        self.log_message("[AUTH] Expected header length: %d", len(expected))
+        self.log_message("[AUTH] Authentication result: %s", "SUCCESS" if valid else "FAILED")
+
+        return valid
 
     def read_json(self):
         length = int(self.headers.get("Content-Length", "0"))
@@ -66,7 +78,36 @@ class Handler(BaseHTTPRequestHandler):
             provider_id = str(uuid.uuid4())
             access_token = secrets.token_urlsafe(32)
             now = datetime.now(timezone.utc)
-            command = {"command_id": str(uuid.uuid4()), "provider_id": provider_id, "action": "GET_HOST_INFO", "payload": {}, "created_at": now.isoformat().replace("+00:00", "Z"), "expires_at": (now + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")}
+            vm_id = str(uuid.uuid4())
+
+            command = {
+                "command_id": str(uuid.uuid4()),
+                "provider_id": provider_id,
+                "action": "CREATE_VM",
+                "payload": {
+                    "vm_id": vm_id,
+                    "request": {
+                        "name": "test-vm-01",
+                        "image": "debian-13-golden",
+                        "resources": {
+                            "vcpus": 1,
+                            "memory_mib": 1024,
+                            "disk_gib": 20
+                        },
+                        "ssh_public_key": os.environ["MOCK_SSH_PUBLIC_KEY"],
+                        "network": "nat",
+                        "packages": [],
+                        "port_forwards": []
+                    }
+                },
+                "created_at": now.isoformat().replace("+00:00", "Z"),
+                "expires_at": (now + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+            }
+
+            print(f"[INFO] Created command: {command['command_id']}", flush=True)
+            print(f"[INFO] Command action: CREATE_VM", flush=True)
+            print(f"[INFO] VM ID: {vm_id}", flush=True)
+            print("[INFO] Resources: 1 vCPU, 1024 MiB RAM, 20 GiB Disk", flush=True)
 
             STATE.update(provider_id=provider_id, access_token=access_token, command=command, status="PENDING")
 
@@ -111,6 +152,12 @@ class Handler(BaseHTTPRequestHandler):
         if parts[2] == "ack":
             if STATE["status"] not in ("DISPATCHED", "RUNNING"):
                 return self.error(409, "CONFLICT", "Cannot acknowledge command")
+            if parts[2] == "ack":
+                if STATE["status"] not in ("DISPATCHED", "RUNNING"):
+                    return self.error(409, "CONFLICT", "Cannot acknowledge command")
+                STATE["status"] = "RUNNING"
+                print(f"[INFO] Command {command['command_id']} acknowledged", flush=True)
+                return self.reply(204)
             STATE["status"] = "RUNNING"
             return self.reply(204)
 
@@ -127,7 +174,19 @@ class Handler(BaseHTTPRequestHandler):
             if STATE["status"] != "RUNNING" and not (STATE["status"] == "UNKNOWN" and status in ("SUCCEEDED", "FAILED")):
                 return self.error(409, "CONFLICT", "Cannot report command result")
 
+            if action == "commands/claim":
+                if STATE["status"] in ("PENDING", "DISPATCHED"):
+                    STATE["status"] = "DISPATCHED"
+                    print(f"[INFO] Command {command['command_id']} dispatched", flush=True)
+                    return self.reply(200, command)
+                return self.reply(204)
+
             STATE.update(status=status, result=data)
+
+            print(f"[INFO] Command {command['command_id']} completed", flush=True)
+            print(f"[INFO] Command status: {status}", flush=True)
+            print(json.dumps(data, indent=4), flush=True)
+
             return self.reply(204)
         return self.error(404, "NOT_FOUND", "Unknown endpoint")
 

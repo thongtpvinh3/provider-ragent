@@ -88,8 +88,11 @@ pub(super) fn import(program: &Path, repository: &ImageRepository, request: Impo
         file_size_bytes: file_size,
         sha256,
         created_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+        capabilities: request.capabilities,
     };
 
+    eprintln!("[INFO] [Image] Capabilities: {:?}", metadata.capabilities);
+    
     eprintln!("[INFO] [Image] Saving image metadata");
     repository.save(&directory, &metadata)?;
 

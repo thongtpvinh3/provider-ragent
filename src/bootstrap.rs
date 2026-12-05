@@ -4,6 +4,7 @@ use crate::config::{Config, load_config};
 use crate::tools::Tools;
 
 /* 	Lưu cấu hình và môi trường hoạt động */
+#[derive(Clone)]
 pub struct Runtime {
     pub config: Config,
     pub data_dir: PathBuf,

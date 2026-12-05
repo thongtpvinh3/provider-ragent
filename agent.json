@@ -2,14 +2,11 @@
   "data_dir": "E:/CloudCockpit/data",
   "vbox_manage": null,
   "qemu_img": null,
-  "iso_generator": "invalid-iso-path",
+  "iso_generator": null,
   "image_server": "http://localhost:8999/",
-  "control_plane_url": "http://127.0.0.1:8080",
+  "control_plane_url": "http://127.0.0.1:18080",
   "prometheus_url": "http://127.0.0.1:9090/api/v1/write",
   "monitoring_provider_id": "0d3b4538-0b4b-4170-b85a-a141d2ee5766",
-  "monitoring_golden_images": [
-    "debian-13-golden"
-  ],
   "guest_prometheus_url": "http://10.0.2.2:9090/api/v1/write",
   "guest_allow_host_loopback": true,
   "resource": {

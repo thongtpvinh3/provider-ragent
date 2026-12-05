@@ -116,22 +116,7 @@ fn execute(args: &[&str]) -> Result<()> {
         }
 
         ["run"] => {
-            eprintln!("[INFO] Loading Provider Identity");
-
-            let root = runtime.data_dir.clone();
-            let id = remote::provider_id(&root)?;
-            eprintln!("[INFO] Provider ID: {id}");
-
-            let _monitoring = match start_monitoring(runtime, id) {
-                Ok(worker) => Some(worker),
-                Err(error) => {
-                    eprintln!("[WARN] Cannot start monitoring: {error:#}");
-                    None
-                }
-            };
-
-            eprintln!("[INFO] Starting Heartbeat Worker");
-            return remote::run_heartbeat(&root);
+            return remote::run_agent(&runtime);
         }
 
         ["metrics"] => {
@@ -177,7 +162,7 @@ fn execute(args: &[&str]) -> Result<()> {
 
         ["vm", "create", file] => {
             let request: CreateVmRequest = read_json(file)?;
-            let monitoring = runtime.config.guest_monitoring(&runtime.data_dir, &request.image)?;
+            let monitoring = runtime.config.guest_monitoring(&runtime.data_dir)?;
             print(provisioning::create(&mut agent, request, monitoring)?)
         }
 
