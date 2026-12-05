@@ -9,6 +9,9 @@ mod connection;
 
 #[cfg(test)]
 mod tests;
+mod polling;
+mod executor;
+mod journal;
 
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
@@ -17,6 +20,7 @@ use uuid::Uuid;
 
 pub use registration::register;
 pub use heartbeat::run as run_heartbeat;
+pub use polling::run as run_polling;
 
 pub fn provider_id(root: &Path) -> Result<Uuid> {
     Ok(identity::load(root)?.provider_id)

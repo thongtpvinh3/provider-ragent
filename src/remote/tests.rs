@@ -534,3 +534,129 @@ fn test_duplicate_identity_save() {
     assert!(identity::prepare(temp.path()).is_err());
     assert_eq!(provider_id(temp.path()).unwrap(), value.provider_id);
 }
+
+fn journal_command(provider_id: Uuid) -> super::model::RemoteCommand {
+    super::model::RemoteCommand {
+        command_id: Uuid::new_v4(),
+        provider_id,
+        action: "GET_HOST_INFO".into(),
+        payload: serde_json::json!({}),
+        created_at: "2026-12-05T01:00:00Z".into(),
+        expires_at: "2026-12-05T01:05:00Z".into(),
+    }
+}
+
+#[test]
+fn test_journal_append() {
+    use super::journal::Journal;
+    use super::model::CommandResult;
+
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Uuid::new_v4();
+    let command = journal_command(provider);
+
+    identity::prepare(temp.path()).unwrap();
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+    let result = CommandResult::succeeded(serde_json::json!({"ok": true}), 10).unwrap();
+
+    journal.received(&command).unwrap();
+    journal.executing(command.command_id).unwrap();
+    journal.completed(command.command_id, &result).unwrap();
+    journal.reported(command.command_id).unwrap();
+
+    drop(journal);
+
+    let data = std::fs::read_to_string(temp.path().join("registration/commands.jsonl")).unwrap();
+    let records: Vec<serde_json::Value> = data.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+
+    assert_eq!(records.len(), 4);
+    assert_eq!(records[0]["state"], "RECEIVED");
+    assert_eq!(records[1]["state"], "EXECUTING");
+    assert_eq!(records[2]["state"], "COMPLETED");
+    assert_eq!(records[3]["state"], "REPORTED");
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+
+    assert!(journal.ensure_ready().is_ok());
+    assert!(journal.received(&command).is_err());
+}
+
+#[test]
+fn test_journal_unfinished_command() {
+    use super::journal::Journal;
+
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Uuid::new_v4();
+    let command = journal_command(provider);
+
+    identity::prepare(temp.path()).unwrap();
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+
+    journal.received(&command).unwrap();
+    journal.executing(command.command_id).unwrap();
+
+    drop(journal);
+
+    let journal = Journal::open(temp.path(), provider).unwrap();
+
+    assert!(journal.ensure_ready().is_err());
+}
+
+#[test]
+fn test_journal_invalid_transition() {
+    use super::journal::Journal;
+
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Uuid::new_v4();
+    let command = journal_command(provider);
+
+    identity::prepare(temp.path()).unwrap();
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+
+    journal.received(&command).unwrap();
+
+    assert!(journal.reported(command.command_id).is_err());
+}
+
+#[test]
+fn test_journal_incomplete_record() {
+    use super::journal::Journal;
+
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Uuid::new_v4();
+
+    identity::prepare(temp.path()).unwrap();
+
+    std::fs::write(temp.path().join("registration/commands.jsonl"), "{\"state\":").unwrap();
+
+    assert!(Journal::open(temp.path(), provider).is_err());
+}
+
+#[test]
+fn test_journal_unknown_result() {
+    use super::journal::Journal;
+    use super::model::{CommandResult, ErrorCode};
+
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Uuid::new_v4();
+    let command = journal_command(provider);
+
+    identity::prepare(temp.path()).unwrap();
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+    let result = CommandResult::unknown(ErrorCode::RecoveryRequired, "Execution interrupted".into(), 0);
+
+    journal.received(&command).unwrap();
+    journal.executing(command.command_id).unwrap();
+    journal.completed(command.command_id, &result).unwrap();
+    journal.reported(command.command_id).unwrap();
+
+    drop(journal);
+
+    let journal = Journal::open(temp.path(), provider).unwrap();
+
+    assert!(journal.ensure_ready().is_err());
+}
