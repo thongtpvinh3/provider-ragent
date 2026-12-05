@@ -20,6 +20,7 @@ impl fmt::Display for CommandInterrupted {
 impl std::error::Error for CommandInterrupted {}
 
 /* Thực thi command với timeout mặc định */
+#[cfg(target_os = "linux")]
 pub fn run(program: &str, args: &[&str]) -> Result<String> {
     run_with_timeout(program, args, DEFAULT_TIMEOUT)
 }

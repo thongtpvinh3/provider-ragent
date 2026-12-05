@@ -17,7 +17,6 @@ pub struct Config {
     pub control_plane_url: Option<String>,
     pub prometheus_url: Option<String>,
     pub monitoring_provider_id: Option<uuid::Uuid>,
-    pub monitoring_golden_images: Vec<String>,
     pub guest_prometheus_url: Option<String>,
     pub guest_allow_host_loopback: bool,
     resource: Option<ResourceConfig>,
@@ -60,9 +59,7 @@ impl Config {
         Ok(id)
     }
 
-    pub fn guest_monitoring(&self, root: &Path, image_id: &str) -> Result<crate::cloudinit::GuestMonitoringConfig> {
-        ensure!(self.monitoring_golden_images.iter().any(|id| id == image_id), "Image {image_id} is not a supported Golden Image");
-
+    pub fn guest_monitoring(&self, root: &Path) -> Result<crate::cloudinit::GuestMonitoringConfig> {
         let provider_id = self.monitoring_provider_id(root)?;
         let prometheus_url = self.guest_prometheus_url.clone().context("Missing guest_prometheus_url")?;
 

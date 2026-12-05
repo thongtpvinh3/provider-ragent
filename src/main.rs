@@ -60,7 +60,7 @@ fn execute(args: &[&str]) -> Result<()> {
         println!("vm create REQUEST_JSON | list | get ID | start ID | stop ID | delete ID | update ID CPU MEMORY_MIB");
         println!("vm network ID | endpoint ID PORT | check ID PORT | forward add ID RULE_JSON | forward remove ID NAME");
         println!("vm recover [--dry-run]");
-        println!("register | run | metrics");
+        println!("register | registration status | run | metrics | commands");
         return Ok(());
     }
 
@@ -73,6 +73,16 @@ fn execute(args: &[&str]) -> Result<()> {
         ["doctor"] => {
             eprintln!("[INFO] Checking system dependencies");
             return print(runtime.doctor()?);
+        }
+
+        ["commands"] => {
+            eprintln!("[INFO] Starting Command Polling Worker");
+            return remote::run_polling(&runtime);
+        }
+
+        ["registration", "status"] => {
+            eprintln!("[INFO] Checking Provider registration status");
+            return print(remote::registration_status(&runtime.data_dir)?);
         }
 
         ["host"] => {
@@ -106,22 +116,7 @@ fn execute(args: &[&str]) -> Result<()> {
         }
 
         ["run"] => {
-            eprintln!("[INFO] Loading Provider Identity");
-
-            let root = runtime.data_dir.clone();
-            let id = remote::provider_id(&root)?;
-            eprintln!("[INFO] Provider ID: {id}");
-
-            let _monitoring = match start_monitoring(runtime, id) {
-                Ok(worker) => Some(worker),
-                Err(error) => {
-                    eprintln!("[WARN] Cannot start monitoring: {error:#}");
-                    None
-                }
-            };
-
-            eprintln!("[INFO] Starting Heartbeat Worker");
-            return remote::run_heartbeat(&root);
+            return remote::run_agent(&runtime);
         }
 
         ["metrics"] => {
@@ -167,7 +162,7 @@ fn execute(args: &[&str]) -> Result<()> {
 
         ["vm", "create", file] => {
             let request: CreateVmRequest = read_json(file)?;
-            let monitoring = runtime.config.guest_monitoring(&runtime.data_dir, &request.image)?;
+            let monitoring = runtime.config.guest_monitoring(&runtime.data_dir)?;
             print(provisioning::create(&mut agent, request, monitoring)?)
         }
 

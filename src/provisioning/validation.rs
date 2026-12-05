@@ -15,7 +15,15 @@ pub(super) struct PreparedConfig {
 }
 
 pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monitoring: GuestMonitoringConfig) -> Result<PreparedConfig> {
+    eprintln!("[INFO] [Provisioning] Loading image metadata for {}", request.image);
     let image = agent.get_image(&request.image)?;
+
+    eprintln!("[INFO] [Provisioning] Validating image capabilities");
+    image.ensure_monitoring()?;
+
+    eprintln!("[INFO] [Provisioning] Image capabilities: {:?}", image.capabilities);
+    eprintln!("[INFO] [Provisioning] Image supports guest monitoring");
+
     let driver = agent.driver();
     let mut config = CloudInitConfig::new(id, request.name.clone(), request.ssh_public_key.clone());
 

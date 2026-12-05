@@ -42,6 +42,7 @@ fn test_image_import() {
 
     let request = ImportImageRequest {
         id: "ubuntu-24".into(),
+        capabilities: ImageCapabilities::default(),
         details: ImageDetails {
             name: "Ubuntu Test".into(),
             os: "ubuntu".into(),
@@ -56,4 +57,72 @@ fn test_image_import() {
     service.delete("ubuntu-24").unwrap();
 
     assert!(source.is_file());
+}
+
+#[test]
+fn test_golden_image_capabilities() {
+    let capabilities = ImageCapabilities {
+        cloud_init: true,
+        node_exporter: true,
+        grafana_alloy: true,
+    };
+
+    assert!(capabilities.supports_monitoring());
+}
+
+#[test]
+fn test_missing_node_exporter() {
+    let capabilities = ImageCapabilities {
+        cloud_init: true,
+        node_exporter: false,
+        grafana_alloy: true,
+    };
+
+    assert!(!capabilities.supports_monitoring());
+}
+
+#[test]
+fn test_missing_cloud_init() {
+    let capabilities = ImageCapabilities {
+        cloud_init: false,
+        node_exporter: true,
+        grafana_alloy: true,
+    };
+
+    assert!(!capabilities.supports_monitoring());
+}
+
+#[test]
+fn test_missing_grafana_alloy() {
+    let capabilities = ImageCapabilities {
+        cloud_init: true,
+        node_exporter: true,
+        grafana_alloy: false,
+    };
+    assert!(!capabilities.supports_monitoring());
+}
+
+#[test]
+fn test_default_capabilities() {
+    assert!(!ImageCapabilities::default().supports_monitoring());
+}
+
+#[test]
+fn test_legacy_image_metadata() {
+    let metadata: ImageMetadata = serde_json::from_value(serde_json::json!({
+        "id": "debian-13-golden",
+        "details": {
+            "name": "Debian 13",
+            "os": "debian",
+            "architecture": "x86_64"
+        },
+        "format": "qcow2",
+        "file_size_bytes": 1024,
+        "virtual_size_bytes": 2048,
+        "sha256": "a".repeat(64),
+        "created_at": 0
+    })).unwrap();
+
+    assert!(!metadata.capabilities.supports_monitoring());
+    assert!(metadata.ensure_monitoring().is_err());
 }

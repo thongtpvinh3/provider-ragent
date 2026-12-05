@@ -47,10 +47,25 @@ fn parse_index(data: &[u8]) -> Result<Vec<RemoteImage>> {
     let data = data.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(data);
     let images: Vec<RemoteImage> = serde_json::from_slice(data).context("Invalid image server index.json")?;
     let mut ids = HashSet::new();
-    for image in &images {
-        ensure!(ids.insert(image.id.as_str()), "Duplicate image ID in catalog: {}", image.id);
+    let mut selected = Vec::new();
+
+    eprintln!("[INFO] [Image] Catalog entries: {}", images.len());
+    eprintln!("[INFO] [Image] Selecting QCOW2 base images");
+
+    for image in images {
+        let extension = Path::new(&image.file).extension().and_then(|value| value.to_str()).unwrap_or_default();
+
+        if !extension.eq_ignore_ascii_case("qcow2") {
+            eprintln!("[INFO] [Image] Skipping {}", image.file);
+            continue;
+        }
+        ensure!(ids.insert(image.id.clone()), "Duplicate QCOW2 image ID in catalog: {}", image.id);
+        eprintln!("[INFO] [Image] Selected {}", image.file);
+        selected.push(image);
     }
-    Ok(images)
+    ensure!(!selected.is_empty(), "No QCOW2 images found in catalog");
+    eprintln!("[INFO] [Image] Selected {} QCOW2 images", selected.len());
+    Ok(selected)
 }
 
 
@@ -68,20 +83,18 @@ fn fetch_index(client: &Client, base: &Url) -> Result<Vec<RemoteImage>> {
 fn create_request(image: &RemoteImage) -> Result<ImportImageRequest> {
     ensure!(!image.file.is_empty(), "Empty image filename");
     ensure!(image.file.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.')), "Invalid image filename");
-    ensure!(Path::new(&image.file)
-        .extension()
-        .and_then(|value| value.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("qcow2")
-        ),
-        "Only QCOW2 images are supported"
-    );
+    ensure!(Path::new(&image.file).extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("qcow2")), "Only QCOW2 images are supported");
     ensure!(image.size_bytes > 0, "Invalid image size");
     ensure!(matches!(image.details.os.as_str(), "ubuntu" | "debian"), "Unsupported operating system");
 
+    eprintln!("[INFO] [Image] Validating capabilities for {}", image.id);
+    ensure!(image.capabilities.supports_monitoring(), "Image {} does not support required guest monitoring", image.id);
+    eprintln!("[INFO] [Image] Image {} capabilities validated", image.id);
     let request = ImportImageRequest {
         id: image.id.clone(),
         details: image.details.clone(),
         expected_sha256: Some(image.sha256.clone()),
+        capabilities: image.capabilities,
     };
 
     validation::validate_request(&request)?;
@@ -144,8 +157,12 @@ pub(super) fn synchronize(service: &mut ImageService, directory: &Path, server: 
             let request = create_request(&image)?;
 
             if let Some(local) = existing.get(&request.id) {
+                eprintln!("[INFO] [Image] Checking existing image {}", request.id);
                 check_existing(local, &image)?;
-                eprintln!("[INFO] [Image] Skipping {}: local metadata matches catalog", request.id);
+                if local.capabilities != image.capabilities {
+                    service.update_capabilities(&request.id, image.capabilities)?;
+                }
+                eprintln!("[INFO] [Image] Skipping download for {}: image matches catalog", request.id);
                 report.skipped.push(request.id);
                 return Ok(());
             }

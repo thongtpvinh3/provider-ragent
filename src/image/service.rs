@@ -1,7 +1,7 @@
 use anyhow::{ensure, Result};
 use std::{fs, path::{Path, PathBuf}};
 use super::{checksum, importer, qemu, validation, sync};
-use super::model::{ImageDetails, ImageMetadata, ImportImageRequest, SyncReport};
+use super::model::{ImageDetails, ImageMetadata, ImageCapabilities, ImportImageRequest, SyncReport};
 use super::repository::ImageRepository;
 use crate::tools::Tools;
 
@@ -87,5 +87,19 @@ impl ImageService {
 
     pub(crate) fn list_read_only(root: &Path) -> Result<Vec<ImageMetadata>> {
         ImageRepository::read_all(root)
+    }
+
+    pub(super) fn update_capabilities(&mut self, id: &str, capabilities: ImageCapabilities) -> Result<()> {
+        eprintln!("[INFO] [Image] Updating capabilities for {id}");
+        eprintln!("[INFO] [Image] Verifying local image before metadata update");
+        self.verify(id)?;
+
+        let mut metadata = self.get(id)?;
+        metadata.capabilities = capabilities;
+        self.repository.save(&self.repository.directory(id)?, &metadata)?;
+        eprintln!("[INFO] [Image] Capabilities: {:?}", capabilities);
+        eprintln!("[INFO] [Image] Image {id} capabilities updated successfully");
+
+        Ok(())
     }
 }
