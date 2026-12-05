@@ -2,3 +2,6 @@
 Cargo.lock
 .idea
 data/*.lock
+tests/mock_state.json
+tests/mock_state.json.tmp
+agent.test.json
