@@ -20,6 +20,9 @@ pub struct Config {
     pub guest_prometheus_url: Option<String>,
     pub guest_allow_host_loopback: bool,
     resource: Option<ResourceConfig>,
+    pub enrollment_token: Option<String>,
+    pub metrics_token: Option<String>,
+    pub guest_metrics_token: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,11 +66,7 @@ impl Config {
         let provider_id = self.monitoring_provider_id(root)?;
         let prometheus_url = self.guest_prometheus_url.clone().context("Missing guest_prometheus_url")?;
 
-        let bearer_token = match env::var("COCKPIT_GUEST_METRICS_TOKEN") {
-            Ok(token) => Some(token),
-            Err(env::VarError::NotPresent) => None,
-            Err(error) => return Err(error.into()),
-        };
+        let bearer_token = self.guest_metrics_token();
 
         Ok(crate::cloudinit::GuestMonitoringConfig {
             provider_id,
@@ -75,6 +74,20 @@ impl Config {
             bearer_token,
             allow_host_loopback: self.guest_allow_host_loopback,
         })
+    }
+
+    pub fn enrollment_token(&self) -> Result<String> {
+        let token = self.enrollment_token.clone().or_else(|| env::var("COCKPIT_ENROLLMENT_TOKEN").ok()).context("Missing enrollment token")?;
+        ensure!(!token.trim().is_empty(), "Invalid enrollment token");
+        Ok(token)
+    }
+
+    pub fn metrics_token(&self) -> Option<String> {
+        self.metrics_token.clone().or_else(|| env::var("COCKPIT_METRICS_TOKEN").ok())
+    }
+
+    pub fn guest_metrics_token(&self) -> Option<String> {
+        self.guest_metrics_token.clone().or_else(|| env::var("COCKPIT_GUEST_METRICS_TOKEN").ok())
     }
 }
 

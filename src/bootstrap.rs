@@ -61,3 +61,79 @@ fn prepare_data_dir(configured: Option<PathBuf>, directory: &Path) -> Result<Pat
 
     Ok(root)
 }
+
+pub fn prepare_install(source: &Path, target: &Path, default_data: &Path) -> Result<PathBuf> {
+    use serde_json::{json, Value};
+
+    eprintln!("[INFO] [Installer] Loading Agent configuration");
+
+    let bytes = fs::read(source)?;
+    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
+    let mut settings: Value = serde_json::from_slice(bytes)?;
+    let config: Config = serde_json::from_value(settings.clone())?;
+    let directory = std::path::absolute(source)?.parent().context("Invalid configuration directory")?.to_path_buf();
+
+    config.resource()?;
+    config.control_plane_url()?;
+    config.prometheus_url()?;
+
+    let token = config.enrollment_token.as_deref().context("Missing enrollment_token in agent.json")?;
+    ensure!(!token.trim().is_empty(), "Invalid enrollment token");
+
+    let guest_url = config.guest_prometheus_url.as_deref().context("Missing guest_prometheus_url")?;
+    let guest_url = reqwest::Url::parse(guest_url)?;
+
+    if config.guest_allow_host_loopback {
+        ensure!(cfg!(windows), "Guest host loopback requires VirtualBox");
+        ensure!(guest_url.scheme() == "http" && guest_url.host_str() == Some("10.0.2.2"), "Invalid VirtualBox test endpoint");
+        ensure!(config.guest_metrics_token.is_none(), "Bearer token cannot be sent over HTTP");
+    } else {
+        ensure!(guest_url.scheme() == "https", "Guest Prometheus requires HTTPS");
+        let token = config.guest_metrics_token.as_deref().context("Missing guest_metrics_token")?;
+        ensure!(!token.is_empty() && token.bytes().all(|c| c.is_ascii_graphic()), "Invalid Guest Monitoring token");
+    }
+
+    let data = config.data_dir.clone().unwrap_or_else(|| default_data.to_path_buf());
+    ensure!(data.is_absolute() && data.parent().is_some(), "Data directory must be an absolute non-root path");
+    ensure!(fs::symlink_metadata(&data).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound), "Data directory already exists or cannot be accessed");
+
+    let tools = Tools::new(&config, &directory);
+
+    eprintln!("[INFO] [Installer] Checking system dependencies");
+
+    let hypervisor = if cfg!(windows) {
+        ("vbox_manage", tools.vbox_manage())
+    } else {
+        ("virsh", tools.virsh())
+    };
+
+    let mut missing = Vec::new();
+
+    for (name, result) in [hypervisor, ("qemu_img", tools.qemu_img()), ("iso_generator", tools.iso_generator())] {
+        match result {
+            Ok(path) => {
+                eprintln!("[INFO] [Installer] {name}: {}", path.display());
+
+                if name != "virsh" {
+                    settings[name] = json!(path);
+                }
+            }
+            Err(error) => {
+                eprintln!("[ERROR] [Installer] {name}: {error:#}");
+                missing.push(name);
+            }
+        }
+    }
+
+    ensure!(missing.is_empty(), "Missing dependencies: {}", missing.join(", "));
+
+    settings["data_dir"] = json!(data);
+    fs::write(target, serde_json::to_vec_pretty(&settings)?)?;
+
+    eprintln!("[INFO] [Installer] Configuration validated");
+    eprintln!("[INFO] [Installer] Control Plane: {}", config.control_plane_url()?);
+    eprintln!("[INFO] [Installer] Storage pool: {} GiB", config.resource()?.storage_pool_gib);
+    eprintln!("[INFO] [Installer] All dependencies are available");
+
+    Ok(data)
+}

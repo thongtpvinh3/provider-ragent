@@ -22,7 +22,7 @@ fn start_monitoring(runtime: Runtime, provider_id: Uuid) -> Result<std::thread::
     eprintln!("[INFO] Initializing Monitoring Worker");
 
     let server = runtime.config.prometheus_url()?.to_owned();
-    let token = env::var("COCKPIT_METRICS_TOKEN").ok();
+    let token = runtime.config.metrics_token();
     let worker = monitoring::start(runtime, provider_id, &server, token)?;
 
     eprintln!("[INFO] Monitoring Worker created");
@@ -64,6 +64,17 @@ fn execute(args: &[&str]) -> Result<()> {
         return Ok(());
     }
 
+    if let ["prepare-install", source, target, data] = args {
+        let path = bootstrap::prepare_install(std::path::Path::new(source), std::path::Path::new(target), std::path::Path::new(data))?;
+        println!("{}", path.display());
+        return Ok(());
+    }
+
+    if matches!(args, ["--version"]) {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     eprintln!("[INFO] Initializing Runtime");
     let runtime = bootstrap::init()?;
     eprintln!("[INFO] Runtime initialized");
@@ -102,7 +113,7 @@ fn execute(args: &[&str]) -> Result<()> {
             eprintln!("[INFO] Initializing Provider registration");
 
             let server = runtime.config.control_plane_url()?;
-            let token = env::var("COCKPIT_ENROLLMENT_TOKEN").context("Missing COCKPIT_ENROLLMENT_TOKEN")?;
+            let token = runtime.config.enrollment_token()?;
 
             eprintln!("[INFO] Initializing local Agent");
             let agent = Agent::open(&runtime)?;

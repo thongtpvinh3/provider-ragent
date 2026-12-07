@@ -439,6 +439,12 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == '__main__':
+    if '--reset' in sys.argv:
+        STATE_FILE.unlink(missing_ok=True)
+        HEARTBEAT_FAULT.unlink(missing_ok=True)
+        REGISTRATION_FAULT.unlink(missing_ok=True)
+        log('Mock state and fault configurations reset')
+
     load_state()
 
     log('Listening at http://127.0.0.1:18080')
