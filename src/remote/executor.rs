@@ -89,13 +89,25 @@ fn dispatch(runtime: &Runtime, command: &RemoteCommand, action: CommandAction) -
 fn handle<T: DeserializeOwned, R: Serialize>(command: &RemoteCommand, mutating: bool, operation: impl FnOnce(T) -> Result<R>) -> CommandResult {
     let payload: T = match serde_json::from_value(command.payload.clone()) {
         Ok(payload) => payload,
-        Err(_) => return CommandResult::failed(ErrorCode::InvalidRequest, "Invalid command payload".into(), 0),
+        Err(error) => {
+            eprintln!("[ERROR] [Remote/Executor] Invalid command payload: {error}");
+            return CommandResult::failed(ErrorCode::InvalidRequest, "Invalid command payload".into(), 0);
+        }
     };
     match operation(payload).and_then(|result| CommandResult::succeeded(result, 0)) {
         Ok(result) => result,
-        Err(error) if error.is::<UnsupportedImageCapabilities>() => CommandResult::failed(ErrorCode::InvalidRequest, error.to_string(), 0),
-        Err(error) if mutating && error.is::<CommandInterrupted>() => CommandResult::unknown(ErrorCode::RecoveryRequired, "Execution interrupted; inspect VM state".into(), 0),
-        Err(_) if mutating => CommandResult::unknown(ErrorCode::RecoveryRequired, "VM operation failed; inspect VM state".into(), 0),
-        Err(_) => CommandResult::failed(ErrorCode::InternalError, "Cannot complete requested operation".into(), 0),
+        Err(error) => {
+            eprintln!("[ERROR] [Remote/Executor] Command {} failed: {error:#}", command.command_id);
+            if error.is::<UnsupportedImageCapabilities>() {
+                return CommandResult::failed(ErrorCode::InvalidRequest, error.to_string(), 0);
+            }
+            if mutating && error.is::<CommandInterrupted>() {
+                return CommandResult::unknown(ErrorCode::RecoveryRequired, "Execution interrupted; inspect VM state".into(), 0);
+            }
+            if mutating {
+                return CommandResult::unknown(ErrorCode::RecoveryRequired, "VM operation failed; inspect VM state".into(), 0);
+            }
+            CommandResult::failed(ErrorCode::InternalError, "Cannot complete requested operation".into(), 0)
+        }
     }
 }
