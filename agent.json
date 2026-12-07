@@ -1,5 +1,5 @@
 {
-  "data_dir": "E:/CloudCockpit/data",
+  "data_dir": "E:/CloudCockpit/test-install",
   "vbox_manage": null,
   "qemu_img": null,
   "iso_generator": null,
@@ -9,6 +9,9 @@
   "monitoring_provider_id": "0d3b4538-0b4b-4170-b85a-a141d2ee5766",
   "guest_prometheus_url": "http://10.0.2.2:9090/api/v1/write",
   "guest_allow_host_loopback": true,
+  "enrollment_token": "mock-enrollment-token",
+  "metrics_token": null,
+  "guest_metrics_token": null,
   "resource": {
     "storage_pool_gib": 100,
     "policy": {

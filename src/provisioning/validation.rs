@@ -43,16 +43,31 @@ pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monit
     ensure!(storage::gib_to_bytes(request.resources.disk_gib)? >= image.virtual_size_bytes, "Requested disk is smaller than image");
 
     agent.check_resources(request.resources, None)?;
+    eprintln!("[INFO] [Provisioning] Checking physical disk space");
 
     let format = driver.disk_format();
     let available = fs2::available_space(&agent.root().join("instances"))?;
+    let required = storage::required_space(request.resources.disk_gib, format)?;
+
+    eprintln!("[INFO] [Provisioning] Required disk space: {:.2} GiB", required as f64 / 1073741824.0);
+    eprintln!("[INFO] [Provisioning] Available disk space: {:.2} GiB", available as f64 / 1073741824.0);
 
     storage::check_space(available, request.resources.disk_gib, format)?;
 
+    eprintln!("[INFO] [Provisioning] Physical disk space validated");
+
+    eprintln!("[INFO] [Provisioning] Checking Hypervisor");
     driver.check()?;
+    eprintln!("[INFO] [Provisioning] Hypervisor validated");
+
+    eprintln!("[INFO] [Provisioning] Validating virtual network");
     validate_network(agent, request)?;
+    eprintln!("[INFO] [Provisioning] Virtual network validated");
+
+    eprintln!("[INFO] [Provisioning] Verifying source image");
     agent.verify_image(&request.image)?;
 
+    eprintln!("[INFO] [Provisioning] Checking VM UUID");
     ensure!(driver.state(id)? == VmState::Missing, "VM UUID collision");
 
     Ok(PreparedConfig {

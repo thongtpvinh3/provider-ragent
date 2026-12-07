@@ -1,7 +1,7 @@
 use super::{client, identity, polling, registration};
 use crate::{bootstrap::Runtime, compute::Agent, monitoring};
 use anyhow::{bail, ensure, Context, Result};
-use std::{env, fs::OpenOptions, sync::{Arc, Mutex}, thread::JoinHandle};
+use std::{fs::OpenOptions, sync::{Arc, Mutex}, thread::JoinHandle};
 use uuid::Uuid;
 
 /* Điều phối toàn bộ vòng đời Agent */
@@ -60,7 +60,7 @@ fn ensure_registration(runtime: &Runtime) -> Result<Uuid> {
     eprintln!("[INFO] [Runtime] Provider is not registered");
     eprintln!("[INFO] [Runtime] Preparing Provider registration");
 
-    let token = env::var("COCKPIT_ENROLLMENT_TOKEN").context("Missing COCKPIT_ENROLLMENT_TOKEN")?;
+    let token = runtime.config.enrollment_token()?;
     let agent = Agent::open(runtime)?;
     let id = registration::register(&agent, server, &token)?;
 
@@ -124,7 +124,7 @@ fn initialize_environment(runtime: &Runtime) -> Result<()> {
 fn start_monitoring(runtime: &Runtime, provider_id: Uuid) -> Result<JoinHandle<()>> {
     eprintln!("[INFO] [Runtime] Starting Monitoring Worker");
     let server = runtime.config.prometheus_url()?;
-    let token = env::var("COCKPIT_METRICS_TOKEN").ok();
+    let token = runtime.config.metrics_token();
     let worker = monitoring::start(runtime.clone(), provider_id, server, token)?;
     eprintln!("[INFO] [Runtime] Monitoring Worker created");
     Ok(worker)
