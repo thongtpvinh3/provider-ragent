@@ -9,7 +9,7 @@ use crate::{host, provisioning};
 use crate::bootstrap::Runtime;
 use crate::compute::Agent;
 use crate::hypervisor::VmState;
-use crate::command::CommandInterrupted;
+use crate::command::RecoveryRequired;
 use super::model::*;
 use crate::image::UnsupportedImageCapabilities;
 
@@ -94,20 +94,29 @@ fn handle<T: DeserializeOwned, R: Serialize>(command: &RemoteCommand, mutating: 
             return CommandResult::failed(ErrorCode::InvalidRequest, "Invalid command payload".into(), 0);
         }
     };
-    match operation(payload).and_then(|result| CommandResult::succeeded(result, 0)) {
-        Ok(result) => result,
+    let output = match operation(payload) {
+        Ok(output) => output,
         Err(error) => {
             eprintln!("[ERROR] [Remote/Executor] Command {} failed: {error:#}", command.command_id);
+            if error.is::<RecoveryRequired>() {
+                return CommandResult::unknown(ErrorCode::RecoveryRequired, "Operation requires reconciliation".into(), 0);
+            }
             if error.is::<UnsupportedImageCapabilities>() {
                 return CommandResult::failed(ErrorCode::InvalidRequest, error.to_string(), 0);
             }
-            if mutating && error.is::<CommandInterrupted>() {
-                return CommandResult::unknown(ErrorCode::RecoveryRequired, "Execution interrupted; inspect VM state".into(), 0);
-            }
+            return CommandResult::failed(ErrorCode::InternalError, "Operation failed; inspect Provider log".into(), 0);
+        }
+    };
+
+    match CommandResult::succeeded(output, 0) {
+        Ok(result) => result,
+        Err(error) => {
+            eprintln!("[ERROR] [Remote/Executor] Cannot serialize command result: {error:#}");
             if mutating {
-                return CommandResult::unknown(ErrorCode::RecoveryRequired, "VM operation failed; inspect VM state".into(), 0);
+                CommandResult::unknown(ErrorCode::RecoveryRequired, "Operation completed but result is unavailable".into(), 0)
+            } else {
+                CommandResult::failed(ErrorCode::InternalError, "Cannot serialize command result".into(), 0)
             }
-            CommandResult::failed(ErrorCode::InternalError, "Cannot complete requested operation".into(), 0)
         }
     }
 }

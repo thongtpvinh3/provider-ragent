@@ -1,7 +1,7 @@
-use super::{client, identity, polling, registration};
+use super::{client, identity, polling, registration, heartbeat};
 use crate::{bootstrap::Runtime, compute::Agent, monitoring};
-use anyhow::{bail, ensure, Context, Result};
-use std::{fs::OpenOptions, sync::{Arc, Mutex}, thread::JoinHandle};
+use anyhow::{ensure, Context, Result};
+use std::{fs::OpenOptions, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, thread::{self, JoinHandle}, time::Duration};
 use uuid::Uuid;
 
 /* Điều phối toàn bộ vòng đời Agent */
@@ -13,30 +13,82 @@ pub fn run(runtime: &Runtime) -> Result<()> {
 
     eprintln!("[INFO] [Runtime] Runtime lock acquired");
 
-    let provider_id = ensure_registration(runtime)?;
-    initialize_environment(runtime)?;
+    let provider_id = loop {
+        match ensure_registration(runtime) {
+            Ok(id) => break id,
+            Err(error) => {
+                eprintln!("[ERROR] [Runtime] Registration unavailable: {error:#}");
+                eprintln!("[WARN] [Runtime] Retrying registration initialization in 15 seconds");
 
-    let monitoring = start_monitoring(runtime, provider_id)?;
+                thread::sleep(Duration::from_secs(15));
+            }
+        }
+    };
+
+    if let Err(error) = initialize_environment(runtime) {
+        eprintln!("[ERROR] [Runtime] Environment initialization failed: {error:#}");
+        eprintln!("[WARN] [Runtime] Continuing in degraded mode");
+    }
+
     let current_command = Arc::new(Mutex::new(None));
-    let mut heartbeat = None;
+    let ready = Arc::new(AtomicBool::new(false));
 
-    eprintln!("[INFO] [Runtime] Starting Command Worker");
+    let mut monitoring_worker = None;
+    let mut heartbeat_worker = None;
+    let mut command_worker = None;
 
-    polling::run_with_state(runtime, &current_command, || {
-        ensure!(!monitoring.is_finished(), "Monitoring Worker stopped unexpectedly");
+    eprintln!("[INFO] [Runtime] Starting Worker Supervisor");
 
-        if heartbeat.is_none() {
-            eprintln!("[INFO] [Runtime] Command Worker initialized");
-            eprintln!("[INFO] [Runtime] Starting Heartbeat Worker");
+    loop {
+        supervise("Monitoring", &mut monitoring_worker, || {
+            start_monitoring(runtime, provider_id)
+        });
 
-            heartbeat = Some(super::heartbeat::start_ready(runtime, current_command.clone())?);
-
-            eprintln!("[INFO] [Runtime] First heartbeat accepted");
-            eprintln!("[INFO] [Runtime] Provider {provider_id} is ready");
+        if heartbeat_worker.as_ref().is_none_or(|worker: &JoinHandle<Result<()>>| worker.is_finished()) {
+            ready.store(false, Ordering::Release);
         }
 
-        check_heartbeat(&mut heartbeat)
-    }).context("Agent Runtime stopped")
+        supervise("Heartbeat", &mut heartbeat_worker, || {
+            heartbeat::start(runtime, current_command.clone(), ready.clone())
+        });
+
+        supervise("Command", &mut command_worker, || {
+            let runtime = runtime.clone();
+            let current_command = current_command.clone();
+            let ready = ready.clone();
+            Ok(thread::Builder::new().name("commands".into()).spawn(move || {
+                let result = polling::run_with_state(&runtime, &current_command, || ready.load(Ordering::Acquire));
+                if let Err(error) = &result {
+                    eprintln!("[ERROR] [Remote/Polling] Worker failed: {error:#}");
+                }
+                result
+            })?)
+        });
+        thread::sleep(Duration::from_secs(5));
+    }
+}
+
+fn supervise<T>(name: &str, worker: &mut Option<JoinHandle<T>>, start: impl FnOnce() -> Result<JoinHandle<T>>) {
+    if worker.as_ref().is_some_and(|worker| worker.is_finished()) {
+        if let Some(previous) = worker.take() {
+            match previous.join() {
+                Ok(_) => eprintln!("[WARN] [Runtime] {name} Worker stopped"),
+                Err(_) => eprintln!("[ERROR] [Runtime] {name} Worker panicked"),
+            }
+        }
+    }
+    if worker.is_none() {
+        eprintln!("[INFO] [Runtime] Starting {name} Worker");
+        match start() {
+            Ok(handle) => {
+                *worker = Some(handle);
+                eprintln!("[INFO] [Runtime] {name} Worker started");
+            }
+            Err(error) => {
+                eprintln!("[ERROR] [Runtime] Cannot start {name} Worker: {error:#}");
+            }
+        }
+    }
 }
 
 /* Đăng ký hoặc tái sử dụng Identity */
@@ -94,7 +146,9 @@ fn initialize_environment(runtime: &Runtime) -> Result<()> {
     if let Some(server) = runtime.config.image_server.as_deref() {
         eprintln!("[INFO] [Runtime] Synchronizing images");
         let report = agent.sync_images(server)?;
-        ensure!(report.errors.is_empty(), "Image synchronization completed with errors");
+        if !report.errors.is_empty() {
+            eprintln!("[WARN] [Runtime] Image synchronization completed with {} errors", report.errors.len());
+        }
         eprintln!("[INFO] [Runtime] Image synchronization completed");
     }
     eprintln!("[INFO] [Runtime] Checking available Golden Images");
@@ -108,7 +162,9 @@ fn initialize_environment(runtime: &Runtime) -> Result<()> {
             eprintln!("[WARN] [Runtime] Image {} does not support required guest monitoring", image.id);
         }
     }
-    ensure!(available > 0, "No supported Golden Images available");
+    if available == 0 {
+        eprintln!("[WARN] [Runtime] No supported Golden Images available");
+    }
 
     eprintln!("[INFO] [Runtime] Available Golden Images: {available}");
     eprintln!("[INFO] [Runtime] Checking guest monitoring configuration");
@@ -128,17 +184,4 @@ fn start_monitoring(runtime: &Runtime, provider_id: Uuid) -> Result<JoinHandle<(
     let worker = monitoring::start(runtime.clone(), provider_id, server, token)?;
     eprintln!("[INFO] [Runtime] Monitoring Worker created");
     Ok(worker)
-}
-
-/*	Giám sát Heartbeat Worker */
-fn check_heartbeat(worker: &mut Option<JoinHandle<Result<()>>>) -> Result<()> {
-    if worker.as_ref().is_some_and(|worker| worker.is_finished()) {
-        let worker = worker.take().context("Missing Heartbeat Worker")?;
-        match worker.join() {
-            Ok(Ok(())) => bail!("Heartbeat Worker stopped unexpectedly"),
-            Ok(Err(error)) => bail!("Heartbeat Worker failed: {error:#}"),
-            Err(_) => bail!("Heartbeat Worker panicked"),
-        }
-    }
-    Ok(())
 }

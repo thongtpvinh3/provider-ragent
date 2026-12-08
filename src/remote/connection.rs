@@ -12,8 +12,6 @@ pub(super) enum ConnectionState {
     Connecting,
     Online,
     Reconnecting,
-    AuthenticationRejected,
-    Failed,
 }
 
 pub(super) struct Connection {
