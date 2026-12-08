@@ -47,6 +47,8 @@ pub struct CloudInitConfig {
     pub guest_monitoring: Option<GuestMonitoringConfig>,
     #[serde(default = "enabled")]
     pub grow_root: bool,
+    #[serde(default)]
+    pub guest_tailcat: Option<GuestTailcatConfig>,
 }
 
 /* Nội dung các file được sinh ra */
@@ -55,6 +57,13 @@ pub struct CloudInitFiles {
     pub metadata: String,
     pub userdata: String,
     pub network_config: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GuestTailcatConfig {
+    pub client_public_key: String,
+    pub registration_url: String,
+    pub registration_token: String,
 }
 
 fn enabled() -> bool {
@@ -73,6 +82,7 @@ impl CloudInitConfig {
             // install_monitoring: true, // Có cài Node Exporter hay không
             guest_monitoring: None,
             grow_root: true, // Có tự động mở rộng root filesystem hay không
+            guest_tailcat: None,
         }
     }
 }

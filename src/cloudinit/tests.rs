@@ -181,3 +181,36 @@ fn test_seed_iso() {
     assert!(path.is_file());
     assert!(std::fs::metadata(&path).unwrap().len() > 0);
 }
+
+#[test]
+fn test_tailcat_configuration() {
+    let mut config = golden_config();
+
+    config.guest_tailcat = Some(GuestTailcatConfig {
+        client_public_key: format!("nodekey:{}", "a".repeat(64)),
+        registration_url: "http://10.0.2.2:18080/api/v1/vms/test/remote-access".into(),
+        registration_token: "a".repeat(32),
+    });
+
+    let data = userdata(&config);
+    let files = data["write_files"].as_array().unwrap();
+    let commands = data["runcmd"].to_string();
+
+    assert!(files.iter().any(|file| file["path"] == "/etc/cloud-cockpit/tailcat.env"));
+    assert!(files.iter().any(|file| file["path"] == "/etc/cloud-cockpit/registration.env"));
+    assert!(commands.contains("systemctl restart cloud-cockpit-tailcat.service"));
+    assert!(commands.contains("systemctl enable --now cloud-cockpit-register.timer"));
+}
+
+#[test]
+fn test_invalid_tailcat_key() {
+    let mut config = config();
+
+    config.guest_tailcat = Some(GuestTailcatConfig {
+        client_public_key: "invalid".into(),
+        registration_url: "http://10.0.2.2:18080/api/v1/vms/test/remote-access".into(),
+        registration_token: "a".repeat(32),
+    });
+
+    assert!(render(&config).is_err());
+}

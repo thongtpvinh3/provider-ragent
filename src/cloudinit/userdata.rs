@@ -6,6 +6,7 @@ use serde_json::json;
 use std::collections::BTreeSet;
 use super::model::CloudInitConfig;
 use super::monitoring;
+use super::tailcat;
 
 pub(super) fn generate(config: &CloudInitConfig) -> Result<String> {
     let packages: BTreeSet<String> = config.packages.iter().cloned().collect();
@@ -30,6 +31,13 @@ pub(super) fn generate(config: &CloudInitConfig) -> Result<String> {
         }
 
         commands.extend(monitoring::commands());
+    }
+
+    if let Some(remote) = &config.guest_tailcat {
+        eprintln!("[INFO] [CloudInit] Generating Tailcat configuration for VM {}", config.instance_id);
+        files.extend(tailcat::files(remote));
+        commands.extend(tailcat::commands());
+        eprintln!("[INFO] [CloudInit] Tailcat configuration generated");
     }
 
     let userdata = json!({

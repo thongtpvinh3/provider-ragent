@@ -29,6 +29,10 @@ pub fn validate(config: &CloudInitConfig) -> Result<()> {
         super::monitoring::validate_remote_write(monitoring)?;
     }
 
+    if let Some(tailcat) = &config.guest_tailcat {
+        super::tailcat::validate(tailcat)?;
+    }
+
     Ok(())
 }
 

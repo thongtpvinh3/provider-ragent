@@ -65,6 +65,7 @@ fn test_golden_image_capabilities() {
         cloud_init: true,
         node_exporter: true,
         grafana_alloy: true,
+        tailcat: false,
     };
 
     assert!(capabilities.supports_monitoring());
@@ -76,6 +77,7 @@ fn test_missing_node_exporter() {
         cloud_init: true,
         node_exporter: false,
         grafana_alloy: true,
+        tailcat: false,
     };
 
     assert!(!capabilities.supports_monitoring());
@@ -87,6 +89,7 @@ fn test_missing_cloud_init() {
         cloud_init: false,
         node_exporter: true,
         grafana_alloy: true,
+        tailcat: false,
     };
 
     assert!(!capabilities.supports_monitoring());
@@ -98,6 +101,8 @@ fn test_missing_grafana_alloy() {
         cloud_init: true,
         node_exporter: true,
         grafana_alloy: false,
+        tailcat: false,
+
     };
     assert!(!capabilities.supports_monitoring());
 }
