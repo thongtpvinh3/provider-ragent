@@ -13,6 +13,7 @@ mod runtime;
 
 #[cfg(test)]
 mod tests;
+mod recovery;
 
 use anyhow::{ensure, Result};
 use serde_json::{json, Value};
@@ -21,7 +22,7 @@ use uuid::Uuid;
 
 pub use registration::register;
 pub use heartbeat::run as run_heartbeat;
-pub use polling::run as run_polling;
+pub use polling::{run as run_polling, reconcile};
 pub use runtime::run as run_agent;
 
 pub fn provider_id(root: &Path) -> Result<Uuid> {

@@ -16,6 +16,8 @@ enum JournalState {
     Executing, // Đang xử lý
     Completed, // Hoàn thành
     Reported, // đã report với Cockpit
+    Reconciling,
+    Reconciled,
 }
 
 /* Cấu trúc một dòng JSONL */
@@ -34,7 +36,9 @@ struct Record {
 struct History {
     seen: HashSet<Uuid>,
     active: Option<(Uuid, JournalState)>,
-    unknown: bool,
+    active_data: Option<Value>,
+    command_data: Option<Value>,
+    unknown: Option<Uuid>,
 }
 
 impl History {
@@ -46,39 +50,74 @@ impl History {
 
         match record.state {
             JournalState::Received => {
-                ensure!(self.active.is_none() && !self.unknown, "Unresolved command in journal");
+                ensure!(self.active.is_none() && self.unknown.is_none(), "Unresolved command in journal");
                 ensure!(!self.seen.contains(&id), "Duplicate command {id}");
-
-                let command: RemoteCommand = serde_json::from_value(record.data.clone().context("Missing command data")?)
-                    .map_err(|_| anyhow::anyhow!("Invalid journal command"))?;
-
+                let command: RemoteCommand = serde_json::from_value(record.data.clone().context("Missing command data")?)?;
                 ensure!(command.command_id == id && command.provider_id == provider_id, "Invalid journal command identity");
                 ensure!(command.payload.is_object(), "Invalid command payload");
-
                 self.seen.insert(id);
                 self.active = Some((id, JournalState::Received));
+                self.active_data = record.data.clone();
+                self.command_data = record.data.clone();
             }
             JournalState::Executing => {
                 ensure!(self.active == Some((id, JournalState::Received)), "Invalid EXECUTING transition");
                 ensure!(record.data.is_none(), "Unexpected journal data");
+
                 self.active = Some((id, JournalState::Executing));
             }
             JournalState::Completed => {
                 ensure!(self.active == Some((id, JournalState::Executing)), "Invalid COMPLETED transition");
-                let result: CommandResult = serde_json::from_value(record.data.clone().context("Missing command result")?)
-                    .map_err(|_| anyhow::anyhow!("Invalid journal result"))?;
+                let result: CommandResult = serde_json::from_value(record.data.clone().context("Missing command result")?)?;
                 result.validate()?;
-                self.unknown = result.status == CommandStatus::Unknown;
+                self.unknown = (result.status == CommandStatus::Unknown).then_some(id);
                 self.active = Some((id, JournalState::Completed));
+                self.active_data = record.data.clone();
             }
             JournalState::Reported => {
                 ensure!(self.active == Some((id, JournalState::Completed)), "Invalid REPORTED transition");
                 ensure!(record.data.is_none(), "Unexpected journal data");
                 self.active = None;
+                if self.unknown.is_none() {
+                    self.active_data = None;
+                    self.command_data = None;
+                }
+            }
+            JournalState::Reconciling => {
+                ensure!(self.active.is_none() && self.unknown == Some(id), "Invalid RECONCILING transition");
+                let result: CommandResult = serde_json::from_value(record.data.clone().context("Missing recovery result")?)?;
+                result.validate()?;
+                ensure!(matches!(result.status, CommandStatus::Succeeded | CommandStatus::Failed), "Invalid recovery result");
+                self.active = Some((id, JournalState::Reconciling));
+                self.active_data = record.data.clone();
+            }
+            JournalState::Reconciled => {
+                ensure!(self.unknown == Some(id), "Invalid RECONCILED command");
+                let result: CommandResult = serde_json::from_value(record.data.clone().context("Missing reconciled result")?)?;
+                result.validate()?;
+                ensure!(matches!(result.status, CommandStatus::Succeeded | CommandStatus::Failed), "Invalid reconciliation result");
+                if self.active == Some((id, JournalState::Reconciling)) {
+                    ensure!(self.active_data == record.data, "Reconciliation result mismatch");
+                } else {
+                    ensure!(self.active.is_none(), "Invalid RECONCILED transition");
+                }
+                self.active = None;
+                self.active_data = None;
+                self.command_data = None;
+                self.unknown = None;
             }
         }
         Ok(())
     }
+}
+
+pub(super) enum Pending {
+    Ready,
+    Received(RemoteCommand),
+    Executing(RemoteCommand),
+    Completed(Uuid, CommandResult),
+    Blocked(Uuid),
+    Reconciling(Uuid, CommandResult),
 }
 
 pub(super) struct Journal {
@@ -114,6 +153,7 @@ impl Journal {
         }
 
         let file = options.open(&path)?;
+        file.sync_all().context("Cannot synchronize command journal")?;
 
         #[cfg(unix)]
         {
@@ -148,9 +188,9 @@ impl Journal {
     /* Ngăn Polling khi còn Command chưa hoàn tất */
     pub fn ensure_ready(&self) -> Result<()> {
         if let Some((id, state)) = self.history.active {
-            anyhow::bail!("Unfinished command {id} in state {state:?}; recovery required");
+            anyhow::bail!("Unfinished command {id} in state {state:?}");
         }
-        ensure!(!self.history.unknown, "Previous command requires reconciliation");
+        ensure!(self.history.unknown.is_none(), "Previous command requires reconciliation");
         Ok(())
     }
 
@@ -188,5 +228,47 @@ impl Journal {
         self.file.sync_all().context("Cannot synchronize command journal")?;
         eprintln!("[INFO] [Remote/Journal] Command {id} persisted: {state:?}");
         Ok(())
+    }
+
+    pub fn pending(&self) -> Result<Pending> {
+        if let Some((id, state)) = self.history.active {
+            let data = self.history.active_data.clone().context("Missing active journal data")?;
+            return match state {
+                JournalState::Received => Ok(Pending::Received(serde_json::from_value(data)?)),
+                JournalState::Executing => Ok(Pending::Executing(serde_json::from_value(data)?)),
+                JournalState::Completed => Ok(Pending::Completed(id, serde_json::from_value(data)?)),
+                JournalState::Reconciling => Ok(Pending::Reconciling(id, serde_json::from_value(data)?)),
+                _ => anyhow::bail!("Invalid active journal state"),
+            };
+        }
+        if let Some(id) = self.history.unknown {
+            return Ok(Pending::Blocked(id));
+        }
+        self.ensure_ready()?;
+        Ok(Pending::Ready)
+    }
+
+    pub fn reconciling(&mut self, id: Uuid, result: &CommandResult) -> Result<()> {
+        result.validate()?;
+        ensure!(matches!(result.status, CommandStatus::Succeeded | CommandStatus::Failed), "Invalid recovery result");
+        self.append(id, JournalState::Reconciling, Some(serde_json::to_value(result)?))
+    }
+
+    pub fn reconciled(&mut self, id: Uuid, result: &CommandResult) -> Result<()> {
+        result.validate()?;
+        ensure!(self.history.active == Some((id, JournalState::Reconciling)), "Recovery result has not been persisted");
+        self.append(id, JournalState::Reconciled, Some(serde_json::to_value(result)?))
+    }
+
+    pub fn blocked_command(&self) -> Result<(RemoteCommand, u64)> {
+        ensure!(self.history.active.is_none() && self.history.unknown.is_some(), "No blocked command");
+
+        let command: RemoteCommand = serde_json::from_value(self.history.command_data.clone().context("Missing command data")?)?;
+        let result: CommandResult = serde_json::from_value(self.history.active_data.clone().context("Missing command result")?)?;
+
+        ensure!(Some(command.command_id) == self.history.unknown, "Invalid blocked command");
+        ensure!(result.status == CommandStatus::Unknown, "Invalid blocked result");
+
+        Ok((command, result.duration_ms))
     }
 }

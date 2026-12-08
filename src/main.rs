@@ -61,6 +61,7 @@ fn execute(args: &[&str]) -> Result<()> {
         println!("vm network ID | endpoint ID PORT | check ID PORT | forward add ID RULE_JSON | forward remove ID NAME");
         println!("vm recover [--dry-run]");
         println!("register | registration status | run | metrics | commands");
+        println!("commands reconcile COMMAND_ID RESULT_JSON");
         return Ok(());
     }
 
@@ -89,6 +90,12 @@ fn execute(args: &[&str]) -> Result<()> {
         ["commands"] => {
             eprintln!("[INFO] Starting Command Polling Worker");
             return remote::run_polling(&runtime);
+        }
+
+        ["commands", "reconcile", id, path] => {
+            let id = Uuid::parse_str(id)?;
+            let result: remote::model::CommandResult = read_json(path)?;
+            return remote::reconcile(&runtime, id, &result);
         }
 
         ["registration", "status"] => {

@@ -8,6 +8,7 @@ use crate::image::ImageService;
 use crate::resource::{Resources, ResourceStatus};
 use super::model::VirtualMachine;
 use super::repository::VmRepository;
+use crate::command::{CommandInterrupted, RecoveryRequired};
 
 pub struct Agent {
     root: PathBuf,
@@ -142,17 +143,33 @@ impl Agent {
         self.repository.find(id)?;
         match self.driver.state(id)? {
             VmState::Stopped => {
-                eprintln!("[INFO] [Compute] Removing VM {id} from Hypervisor");
-                self.driver.delete(id).context("Cannot delete VM from Hypervisor")?;
-                ensure!(self.driver.state(id)? == VmState::Missing, "VM still exists after deletion");
-                eprintln!("[INFO] [Compute] VM {id} removed from Hypervisor");
+                eprintln!("[INFO] [Compute] Removing VM from Hypervisor");
+                if let Err(error) = self.driver.delete(id) {
+                    eprintln!("[ERROR] [Compute] Hypervisor deletion failed: {error:#}");
+                    if error.is::<CommandInterrupted>() {
+                        return Err(error.context(RecoveryRequired(format!("VM {id} deletion interrupted"))));
+                    }
+                    let state = self.driver.state(id)
+                        .map_err(|check| check.context(RecoveryRequired(format!("Cannot verify deletion of VM {id}"))))?;
+                    if state != VmState::Missing {
+                        return Err(error.context(RecoveryRequired(format!("VM {id} deletion requires recovery"))));
+                    }
+                }
+                let state = self.driver.state(id)
+                    .map_err(|error| error.context(RecoveryRequired(format!("Cannot verify deletion of VM {id}"))))?;
+                if state != VmState::Missing {
+                    return Err(RecoveryRequired(format!("VM {id} still exists after deletion")).into());
+                }
             }
-            VmState::Missing => eprintln!("[INFO] [Compute] VM {id} is already absent from Hypervisor"),
+            VmState::Missing => {
+                eprintln!("[INFO] [Compute] VM {id} is already absent from Hypervisor");
+            }
             _ => anyhow::bail!("VM must be stopped before deletion"),
         }
+        eprintln!("[INFO] [Compute] Removing local VM resources");
+        self.repository.delete(id)
+            .map_err(|error| error.context(RecoveryRequired(format!("Cannot release local resources of VM {id}"))))?;
 
-        eprintln!("[INFO] [Compute] Removing local VM data");
-        self.repository.delete(id).context("Cannot remove local VM data")?;
         eprintln!("[INFO] [Compute] VM {id} deleted successfully");
         Ok(())
     }

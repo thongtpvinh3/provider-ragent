@@ -660,3 +660,149 @@ fn test_journal_unknown_result() {
 
     assert!(journal.ensure_ready().is_err());
 }
+
+#[test]
+fn test_journal_resume_completed() {
+    use super::journal::{Journal, Pending};
+    use super::model::CommandResult;
+
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Uuid::new_v4();
+    let command = journal_command(provider);
+
+    identity::prepare(temp.path()).unwrap();
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+    let result = CommandResult::succeeded(serde_json::json!({"ok": true}), 10).unwrap();
+
+    journal.received(&command).unwrap();
+    journal.executing(command.command_id).unwrap();
+    journal.completed(command.command_id, &result).unwrap();
+
+    drop(journal);
+
+    let journal = Journal::open(temp.path(), provider).unwrap();
+
+    match journal.pending().unwrap() {
+        Pending::Completed(id, saved) => {
+            assert_eq!(id, command.command_id);
+            assert_eq!(serde_json::to_value(saved).unwrap(), serde_json::to_value(result).unwrap());
+        }
+        _ => panic!("Expected completed command"),
+    }
+}
+
+#[test]
+fn test_journal_continue_after_failure() {
+    use super::journal::{Journal, Pending};
+    use super::model::{CommandResult, ErrorCode};
+
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Uuid::new_v4();
+    let command = journal_command(provider);
+
+    identity::prepare(temp.path()).unwrap();
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+    let result = CommandResult::failed(ErrorCode::InternalError, "Provisioning failed; rollback completed".into(), 10);
+
+    journal.received(&command).unwrap();
+    journal.executing(command.command_id).unwrap();
+    journal.completed(command.command_id, &result).unwrap();
+    journal.reported(command.command_id).unwrap();
+
+    assert!(matches!(journal.pending().unwrap(), Pending::Ready));
+
+    let next = journal_command(provider);
+
+    assert!(journal.received(&next).is_ok());
+}
+
+#[test]
+fn test_journal_reconciliation() {
+    use super::journal::{Journal, Pending};
+    use super::model::{CommandResult, ErrorCode};
+
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Uuid::new_v4();
+    let command = journal_command(provider);
+
+    identity::prepare(temp.path()).unwrap();
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+    let result = CommandResult::unknown(ErrorCode::RecoveryRequired, "Interrupted operation".into(), 0);
+
+    journal.received(&command).unwrap();
+    journal.executing(command.command_id).unwrap();
+    journal.completed(command.command_id, &result).unwrap();
+    journal.reported(command.command_id).unwrap();
+
+    assert!(matches!(journal.pending().unwrap(), Pending::Blocked(id) if id == command.command_id));
+
+    let result = CommandResult::failed(ErrorCode::InternalError, "Resources released".into(), 0);
+
+    journal.reconciling(command.command_id, &result).unwrap();
+    journal.reconciled(command.command_id, &result).unwrap();
+
+    drop(journal);
+
+    let journal = Journal::open(temp.path(), provider).unwrap();
+
+    assert!(matches!(journal.pending().unwrap(), Pending::Ready));
+}
+
+#[test]
+fn test_journal_recovery_after_restart() {
+    use super::journal::{Journal, Pending};
+    use super::model::{CommandResult, ErrorCode};
+
+    let temp = tempfile::tempdir().unwrap();
+    let provider = Uuid::new_v4();
+    let command = journal_command(provider);
+    let id = command.command_id;
+
+    identity::prepare(temp.path()).unwrap();
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+    let unknown = CommandResult::unknown(ErrorCode::RecoveryRequired, "Operation interrupted".into(), 1000);
+
+    journal.received(&command).unwrap();
+    journal.executing(id).unwrap();
+    journal.completed(id, &unknown).unwrap();
+    journal.reported(id).unwrap();
+
+    drop(journal);
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+
+    assert!(matches!(journal.pending().unwrap(), Pending::Blocked(value) if value == id));
+
+    let (saved, duration) = journal.blocked_command().unwrap();
+
+    assert_eq!(saved.command_id, id);
+    assert_eq!(duration, 1000);
+
+    let result = CommandResult::failed(ErrorCode::InternalError, "Operation recovered".into(), duration);
+
+    journal.reconciling(id, &result).unwrap();
+
+    drop(journal);
+
+    let mut journal = Journal::open(temp.path(), provider).unwrap();
+
+    match journal.pending().unwrap() {
+        Pending::Reconciling(value, saved) => {
+            assert_eq!(value, id);
+            assert_eq!(serde_json::to_value(saved).unwrap(), serde_json::to_value(&result).unwrap());
+        }
+        _ => panic!("Expected pending recovery"),
+    }
+
+    journal.reconciled(id, &result).unwrap();
+
+    drop(journal);
+
+    let journal = Journal::open(temp.path(), provider).unwrap();
+
+    assert!(matches!(journal.pending().unwrap(), Pending::Ready));
+}

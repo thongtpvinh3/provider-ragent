@@ -9,15 +9,35 @@ pub const ISO_TIMEOUT: Duration = Duration::from_secs(60);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 #[derive(Debug)]
-pub struct CommandInterrupted(String);
+pub struct CommandInterrupted {
+    message: String,
+    terminated: bool,
+}
+
+impl CommandInterrupted {
+    pub fn terminated(&self) -> bool {
+        self.terminated
+    }
+}
 
 impl fmt::Display for CommandInterrupted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CommandInterrupted {}
+
+#[derive(Debug)]
+pub struct RecoveryRequired(pub String);
+
+impl fmt::Display for RecoveryRequired {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-impl std::error::Error for CommandInterrupted {}
+impl std::error::Error for RecoveryRequired {}
 
 /* Thực thi command với timeout mặc định */
 #[cfg(target_os = "linux")]
@@ -65,11 +85,11 @@ pub fn execute(command: &mut Command, timeout: Duration) -> Result<String> {
 
 /* Xử lý command bị gián đoạn */
 fn interrupted(child: &mut Child, message: String) -> anyhow::Error {
-    let message = match terminate(child) {
-        Ok(()) => message,
-        Err(error) => format!("{message}; cannot confirm process termination: {error}"),
+    let (message, terminated) = match terminate(child) {
+        Ok(()) => (message, true),
+        Err(error) => (format!("{message}; cannot confirm process termination: {error}"), false),
     };
-    CommandInterrupted(message).into()
+    CommandInterrupted { message, terminated }.into()
 }
 
 /* Dừng và thu hồi tiến trình con */
