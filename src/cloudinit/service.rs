@@ -18,6 +18,7 @@ pub fn render(config: &CloudInitConfig) -> Result<CloudInitFiles> {
 
     eprintln!("[INFO] [CloudInit] Configuration generated");
     eprintln!("[INFO] [CloudInit] Guest monitoring: {}", if config.guest_monitoring.is_some() { "enabled" } else { "disabled" });
+    eprintln!("[INFO] [CloudInit] Guest Tailcat: {}", if config.guest_tailcat.is_some() { "enabled" } else { "disabled" });
     eprintln!("[INFO] [CloudInit] Custom network configuration: {}", if files.network_config.is_some() { "enabled" } else { "disabled" });
 
     Ok(files)
@@ -61,7 +62,7 @@ pub fn prepare(program: &Path, dir: &Path, config: &CloudInitConfig) -> Result<P
     {
         use std::os::unix::fs::PermissionsExt;
 
-        let sensitive = config.guest_monitoring.as_ref().is_some_and(|value| value.bearer_token.is_some());
+        let sensitive = config.guest_monitoring.as_ref().is_some_and(|value| value.bearer_token.is_some()) || config.guest_tailcat.is_some();
         let mode = if sensitive { 0o600 } else { 0o644 };
 
         output.as_file().set_permissions(fs::Permissions::from_mode(mode))?;

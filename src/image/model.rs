@@ -13,6 +13,8 @@ pub struct ImageCapabilities {
     pub cloud_init: bool,
     pub node_exporter: bool,
     pub grafana_alloy: bool,
+    #[serde(default)]
+    pub tailcat: bool,
 }
 
 impl ImageCapabilities {

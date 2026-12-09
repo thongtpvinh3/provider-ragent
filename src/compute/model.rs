@@ -3,6 +3,8 @@ use uuid::Uuid;
 use crate::resource::Resources;
 use crate::network::{NetworkMode, PortForwardRule};
 use crate::hypervisor::VmState;
+use crate::cloudinit::GuestTailcatConfig;
+
 /* Dữ liệu đầu vào khi yêu cầu tạo VM */
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateVmRequest {
@@ -16,6 +18,8 @@ pub struct CreateVmRequest {
     pub packages: Vec<String>, // Danh sách phần mềm cần cài bằng cloud-init
     #[serde(default)]
     pub port_forwards: Vec<PortForwardRule>, // Danh sách forwarding rule khi tạo VM
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest_tailcat: Option<GuestTailcatConfig>,
 }
 
 /* Thông tin cấu hình VM được lưu trên ổ đĩa */

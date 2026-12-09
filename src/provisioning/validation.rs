@@ -37,7 +37,15 @@ pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monit
     ensure!(!monitoring.allow_host_loopback || driver.kind() == HypervisorType::VirtualBox, "Host loopback access requires VirtualBox");
 
     config.guest_monitoring = Some(monitoring);
+
+    if let Some(tailcat) = &request.guest_tailcat {
+        eprintln!("[INFO] [Provisioning] Checking Tailcat image capability");
+        ensure!(image.capabilities.tailcat, "Image does not support Tailcat");
+        eprintln!("[INFO] [Provisioning] Preparing Tailcat configuration for VM {id}");
+        config.guest_tailcat = Some(tailcat.clone());
+    }
     cloudinit::validate(&config)?;
+    eprintln!("[INFO] [Provisioning] Cloud-init configuration validated");
 
     ensure!(image.details.architecture == "x86_64", "Unsupported image architecture");
     ensure!(storage::gib_to_bytes(request.resources.disk_gib)? >= image.virtual_size_bytes, "Requested disk is smaller than image");

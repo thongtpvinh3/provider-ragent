@@ -74,6 +74,7 @@ pub(crate) fn setup(state: VmState, complete: bool) -> (tempfile::TempDir, Agent
         network: Default::default(),
         packages: Vec::new(),
         port_forwards: Vec::new(),
+        guest_tailcat: None,
     };
 
     let id = Uuid::new_v4();

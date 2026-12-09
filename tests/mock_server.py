@@ -7,10 +7,12 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+import re
 
 AGENT = '/api/v1/agent/'
 MOCK = '/api/v1/mock/'
 
+GUEST_CALLBACK_URL = os.getenv('MOCK_GUEST_CALLBACK_URL', 'http://10.0.2.2:18080').rstrip('/')
 ENROLLMENT_TOKEN = os.getenv('MOCK_ENROLLMENT_TOKEN', 'mock-enrollment-token')
 ADMIN_TOKEN = os.getenv('MOCK_ADMIN_TOKEN', 'mock-admin-token')
 CONTRACT_TEST = '--contract-test' in sys.argv
@@ -28,7 +30,8 @@ STATE = {
     'access_token': None,
     'heartbeat': None,
     'inventory': None,
-    'commands': []
+    'commands': [],
+    'remote_access': {}
 }
 
 
@@ -132,6 +135,31 @@ def enqueue(data):
     if type(ttl) is not int or not 0 < ttl <= 86400:
         raise ValueError('Invalid ttl_seconds')
 
+    if action == 'CREATE_VM':
+        vm_id = payload['vm_id']
+
+        if any(item['command']['action'] == 'CREATE_VM' and item['command']['payload']['vm_id'] == vm_id for item in STATE['commands']):
+            raise ValueError('VM ID already used')
+
+        request = payload['request']
+        tailcat = request.get('guest_tailcat')
+
+        if tailcat is not None:
+            if not isinstance(tailcat, dict):
+                raise ValueError('Invalid guest_tailcat')
+
+            key = tailcat.get('client_public_key')
+
+            if not isinstance(key, str) or not re.fullmatch(r'nodekey:[0-9a-fA-F]{64}', key):
+                raise ValueError('Invalid Tailcat public key')
+
+            request['guest_tailcat'] = {
+                'client_public_key': key,
+                'registration_url': f'{GUEST_CALLBACK_URL}/api/v1/vms/{vm_id}/remote-access',
+                'registration_token': secrets.token_urlsafe(32)
+            }
+
+            log(f'[Tailcat] Prepared registration configuration for VM {vm_id}')
     created = now()
 
     command = {
@@ -220,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
 
         action = self.path[len(MOCK):]
 
-        if action in ('provider', 'heartbeat', 'inventory'):
+        if action in ('provider', 'heartbeat', 'inventory', 'remote_access'):
             return self.reply(200, {action: STATE[action]})
 
         if action == 'commands':
@@ -405,7 +433,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(409, 'CONFLICT', 'Cannot report command result')
 
             record.update(status=status, result=data)
+
+            deleted = status == 'SUCCEEDED' and record['command']['action'] == 'DELETE_VM'
+
+            if deleted:
+                vm_id = record['command']['payload']['vm_id']
+                STATE['remote_access'].pop(vm_id, None)
+
             save_state()
+
+            if deleted:
+                log(f'[Tailcat] Registration revoked for VM {vm_id}')
 
             log(f'Command completed: {parts[1]} -> {status}')
 
@@ -436,6 +474,63 @@ class Handler(BaseHTTPRequestHandler):
             self.error(503, 'INVALID_FAULT_CONFIG', 'Invalid mock fault configuration')
 
         return True
+
+    def do_PUT(self):
+        parts = self.path.strip('/').split('/')
+
+        if len(parts) != 5 or parts[:3] != ['api', 'v1', 'vms'] or parts[4] != 'remote-access':
+            return self.error(404, 'NOT_FOUND', 'Unknown endpoint')
+
+        vm_id = parts[3]
+
+        record = next((item for item in reversed(STATE['commands']) if item['status'] == 'SUCCEEDED' and item['command']['action'] in ('CREATE_VM', 'DELETE_VM') and item['command']['payload'].get('vm_id') == vm_id), None)
+
+        if record is None or record['command']['action'] == 'DELETE_VM':
+            return self.error(404, 'NOT_FOUND', 'VM not found')
+
+        tailcat = record['command']['payload']['request'].get('guest_tailcat') or {}
+
+        if not self.authorized(tailcat.get('registration_token')):
+            log(f'[Tailcat] Registration rejected for VM {vm_id}')
+            return self.error(401, 'UNAUTHORIZED', 'Invalid VM token')
+
+        try:
+            data = self.read_json()
+            address = data.get('address')
+
+            if not isinstance(address, str) or not re.fullmatch(r'tc[A-Za-z0-9_=-]{1,4094}', address):
+                raise ValueError('Invalid Tailcat address')
+
+            if data.get('protocol') != 'ssh' or data.get('transport') != 'tailcat' or data.get('port') != 22:
+                raise ValueError('Invalid remote access data')
+
+        except (ValueError, UnicodeError):
+            return self.error(400, 'INVALID_REQUEST', 'Invalid remote access data')
+
+        access = {
+            'transport': 'tailcat',
+            'protocol': 'ssh',
+            'address': address,
+            'port': 22
+        }
+
+        if STATE['remote_access'].get(vm_id) == access:
+            return self.reply(204)
+
+        before = copy.deepcopy(STATE)
+        STATE['remote_access'][vm_id] = access
+
+        try:
+            save_state()
+        except StateWriteError:
+            STATE.clear()
+            STATE.update(before)
+            log(f'[Tailcat] Cannot save address for VM {vm_id}')
+            return self.error(503, 'STATE_WRITE_FAILED', 'Cannot save remote access')
+
+        log(f'[Tailcat] Address registered for VM {vm_id}')
+
+        return self.reply(204)
 
 
 if __name__ == '__main__':
