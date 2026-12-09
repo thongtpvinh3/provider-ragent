@@ -5,6 +5,8 @@ use super::model::{CloudInitConfig, NetworkConfig};
 /* Kiểm tra toàn bộ CloudInitConfig */
 pub fn validate(config: &CloudInitConfig) -> Result<()> {
     ensure!(!config.instance_id.is_nil(), "Invalid instance ID");
+    ensure!(!config.guest_os.trim().is_empty() && config.guest_os.len() <= 64, "Invalid Guest OS");
+    ensure!(!config.guest_os.chars().any(char::is_control), "Invalid Guest OS");
 
     validate_hostname(&config.hostname)?;
 

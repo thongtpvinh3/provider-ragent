@@ -2,8 +2,16 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use crate::resource::Resources;
 use crate::network::{NetworkMode, PortForwardRule};
-use crate::hypervisor::VmState;
+use crate::hypervisor::{VmHardware, VmState};
 use crate::cloudinit::GuestTailcatConfig;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GuestInit {
+    #[default]
+    CloudInit,
+    None,
+}
 
 /* Dữ liệu đầu vào khi yêu cầu tạo VM */
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -20,6 +28,16 @@ pub struct CreateVmRequest {
     pub port_forwards: Vec<PortForwardRule>, // Danh sách forwarding rule khi tạo VM
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guest_tailcat: Option<GuestTailcatConfig>,
+    #[serde(default)]
+    pub guest_init: GuestInit,
+    #[serde(default)]
+    pub hardware: VmHardware,
+}
+
+impl CreateVmRequest {
+    pub fn managed(&self) -> bool {
+        self.guest_init == GuestInit::CloudInit
+    }
 }
 
 /* Thông tin cấu hình VM được lưu trên ổ đĩa */

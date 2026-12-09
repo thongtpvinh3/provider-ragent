@@ -10,7 +10,7 @@ fn config() -> CloudInitConfig {
 
 fn golden_config() -> CloudInitConfig {
     let mut config = config();
-    config.guest_os = GuestOs::Debian;
+    config.guest_os = "debian".into();
 
     config.guest_monitoring = Some(GuestMonitoringConfig {
         provider_id: Uuid::new_v4(),
@@ -94,11 +94,13 @@ fn test_token_file() {
 #[test]
 fn test_monitoring_commands() {
     let data = userdata(&golden_config());
-    let commands = data["runcmd"].to_string();
+    let commands = data["runcmd"][0][2].as_str().unwrap();
 
     assert!(commands.contains("alloy validate"));
-    assert!(commands.contains("systemctl enable --now prometheus-node-exporter.service"));
+    assert!(commands.contains("systemctl enable --now"));
     assert!(commands.contains("systemctl restart alloy.service"));
+    assert!(commands.contains("rc-service"));
+    assert!(commands.contains("rc-update"));
     assert!(!commands.contains("apt install"));
 }
 
@@ -211,6 +213,27 @@ fn test_invalid_tailcat_key() {
         registration_url: "http://10.0.2.2:18080/api/v1/vms/test/remote-access".into(),
         registration_token: "a".repeat(32),
     });
+
+    assert!(render(&config).is_err());
+}
+
+#[test]
+fn test_multiple_guest_operating_systems() {
+    for os in ["ubuntu", "debian", "fedora", "alpine", "arch", "rocky", "almalinux", "rhel", "opensuse", "custom-linux"] {
+        let mut config = golden_config();
+        config.guest_os = os.into();
+
+        let files = render(&config).unwrap();
+
+        assert!(files.userdata.starts_with("#cloud-config"));
+        assert!(files.userdata.contains("alloy validate"));
+    }
+}
+
+#[test]
+fn test_invalid_guest_operating_system() {
+    let mut config = golden_config();
+    config.guest_os = String::new();
 
     assert!(render(&config).is_err());
 }

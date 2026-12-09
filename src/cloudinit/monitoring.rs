@@ -36,14 +36,47 @@ pub(super) fn validate_remote_write(config: &GuestMonitoringConfig) -> Result<()
 
 /* Sinh danh sách lệnh khởi động và kiểm tra Node Exporter */
 pub(super) fn commands() -> Vec<Vec<String>> {
-    vec![vec!["sh".into(), "-ec".into(), concat!(
-        "alloy validate /etc/alloy/config.alloy\n",
-        "systemctl enable --now prometheus-node-exporter.service\n",
-        "systemctl enable alloy.service\n",
-        "systemctl restart alloy.service\n",
-        "systemctl is-active --quiet prometheus-node-exporter.service\n",
-        "systemctl is-active --quiet alloy.service"
-    ).into()]]
+    vec![vec!["sh".into(), "-ec".into(), r#"
+echo '[INFO] [Monitoring] Validating Alloy configuration'
+alloy validate /etc/alloy/config.alloy
+echo '[INFO] [Monitoring] Detecting service manager'
+
+if [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    echo '[INFO] [Monitoring] Using systemd'
+    exporter=''
+    for service in prometheus-node-exporter.service node_exporter.service node-exporter.service; do
+        if systemctl cat "$service" >/dev/null 2>&1; then exporter="$service"; break; fi
+    done
+    [ -n "$exporter" ] || { echo '[ERROR] [Monitoring] Node Exporter service not found' >&2; exit 1; }
+    echo "[INFO] [Monitoring] Starting $exporter"
+    systemctl enable --now "$exporter"
+    echo '[INFO] [Monitoring] Starting Alloy'
+    systemctl enable alloy.service
+    systemctl restart alloy.service
+    systemctl is-active --quiet "$exporter"
+    systemctl is-active --quiet alloy.service
+elif command -v rc-service >/dev/null 2>&1 && command -v rc-update >/dev/null 2>&1; then
+    echo '[INFO] [Monitoring] Using OpenRC'
+    exporter=''
+    for service in prometheus-node-exporter node_exporter node-exporter; do
+        if rc-service -e "$service"; then exporter="$service"; break; fi
+    done
+    [ -n "$exporter" ] || { echo '[ERROR] [Monitoring] Node Exporter service not found' >&2; exit 1; }
+    echo "[INFO] [Monitoring] Starting $exporter"
+    rc-update add "$exporter" default
+    rc-service "$exporter" start
+    echo '[INFO] [Monitoring] Starting Alloy'
+    rc-update add alloy default
+    rc-service alloy restart
+    rc-service "$exporter" status
+    rc-service alloy status
+else
+    echo '[ERROR] [Monitoring] Unsupported service manager' >&2
+    exit 1
+fi
+
+echo '[INFO] [Monitoring] Monitoring services are active'
+"#.into()]]
 }
 
 pub(super) fn alloy_config(config: &CloudInitConfig, monitoring: &GuestMonitoringConfig) -> Result<String> {

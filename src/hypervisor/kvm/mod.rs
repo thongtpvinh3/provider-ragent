@@ -9,7 +9,7 @@ use std::{net::Ipv4Addr, path::Path};
 use uuid::Uuid;
 use crate::resource::Resources;
 use crate::storage::DiskFormat;
-use super::{Hypervisor, HypervisorType, VmState};
+use super::{Hypervisor, HypervisorType, VmState, VmHardware};
 
 pub struct Kvm;
 
@@ -31,8 +31,8 @@ impl Hypervisor for Kvm {
         network::ensure_nat()
     }
 
-    fn define(&self, id: Uuid, resources: Resources, disk: &Path, seed: &Path, dir: &Path) -> Result<()> {
-        machine::define(id, resources, disk, seed, dir)
+    fn define(&self, id: Uuid, resources: Resources, disk: &Path, seed: Option<&Path>, dir: &Path, hardware: &VmHardware) -> Result<()> {
+        machine::define(id, resources, disk, seed, dir, hardware)
     }
 
     fn state(&self, id: Uuid) -> Result<VmState> {

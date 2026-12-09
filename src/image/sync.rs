@@ -85,11 +85,12 @@ fn create_request(image: &RemoteImage) -> Result<ImportImageRequest> {
     ensure!(image.file.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.')), "Invalid image filename");
     ensure!(Path::new(&image.file).extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("qcow2")), "Only QCOW2 images are supported");
     ensure!(image.size_bytes > 0, "Invalid image size");
-    ensure!(matches!(image.details.os.as_str(), "ubuntu" | "debian"), "Unsupported operating system");
 
-    eprintln!("[INFO] [Image] Validating capabilities for {}", image.id);
-    ensure!(image.capabilities.supports_monitoring(), "Image {} does not support required guest monitoring", image.id);
-    eprintln!("[INFO] [Image] Image {} capabilities validated", image.id);
+    eprintln!("[INFO] [Image] Validating image {}", image.id);
+    eprintln!("[INFO] [Image] Guest OS: {:?}", image.details.os);
+    eprintln!("[INFO] [Image] Architecture: {}", image.details.architecture);
+    eprintln!("[INFO] [Image] Capabilities: {:?}", image.capabilities);
+
     let request = ImportImageRequest {
         id: image.id.clone(),
         details: image.details.clone(),
@@ -98,6 +99,16 @@ fn create_request(image: &RemoteImage) -> Result<ImportImageRequest> {
     };
 
     validation::validate_request(&request)?;
+
+    if image.capabilities.supports_monitoring() {
+        eprintln!("[INFO] [Image] Image supports managed provisioning");
+    } else {
+        eprintln!("[INFO] [Image] Image available for direct boot only");
+    }
+
+    eprintln!("[INFO] [Image] Tailcat capability: {}", image.capabilities.tailcat);
+    eprintln!("[INFO] [Image] Image {} validated successfully", image.id);
+
     Ok(request)
 }
 

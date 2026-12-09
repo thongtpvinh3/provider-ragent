@@ -18,6 +18,7 @@ pub(super) fn validate_id(id: &str) -> Result<()> {
 pub(super) fn validate_details(details: &ImageDetails) -> Result<()> {
     ensure!(!details.name.trim().is_empty() && details.name.len() <= 128, "Invalid image name");
     ensure!(!details.os.trim().is_empty() && details.os.len() <= 64, "Invalid operating system");
+    ensure!(!details.os.chars().any(char::is_control), "Invalid operating system");
     ensure!(details.architecture == "x86_64", "Unsupported architecture");
     ensure!(details.description.len() <= 2048, "Description is too long");
     Ok(())

@@ -5,7 +5,7 @@ use uuid::Uuid;
 use crate::network::PortForwardRule;
 use crate::resource::Resources;
 use crate::storage::DiskFormat;
-use super::model::{HypervisorType, VmState};
+use super::model::{HypervisorType, VmState, VmHardware};
 
 pub trait Hypervisor: Send + Sync {
 
@@ -19,7 +19,7 @@ pub trait Hypervisor: Send + Sync {
 
     fn ensure_nat(&self) -> Result<()>;
 
-    fn define(&self, id: Uuid, resources: Resources, disk: &Path, seed: &Path, dir: &Path) -> Result<()>;
+    fn define(&self, id: Uuid, resources: Resources, disk: &Path, seed: Option<&Path>, dir: &Path, hardware: &VmHardware) -> Result<()>;
 
     fn state(&self, id: Uuid) -> Result<VmState>;
 

@@ -1,53 +1,88 @@
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use std::path::PathBuf;
 use uuid::Uuid;
 use crate::{cloudinit, network, storage};
-use crate::cloudinit::{CloudInitConfig, GuestOs, GuestMonitoringConfig};
+use crate::cloudinit::{CloudInitConfig, GuestMonitoringConfig};
 use crate::compute::{Agent, CreateVmRequest};
 use crate::hypervisor::{HypervisorType, VmState};
 use crate::storage::DiskFormat;
 
 
 pub(super) struct PreparedConfig {
-    pub cloudinit: CloudInitConfig,
+    pub cloudinit: Option<CloudInitConfig>,
     pub source: PathBuf,
     pub format: DiskFormat,
 }
 
-pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monitoring: GuestMonitoringConfig) -> Result<PreparedConfig> {
-    eprintln!("[INFO] [Provisioning] Loading image metadata for {}", request.image);
+pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monitoring: Option<GuestMonitoringConfig>) -> Result<PreparedConfig> {
+    eprintln!("[INFO] [Provisioning] Step 02: Loading image metadata");
     let image = agent.get_image(&request.image)?;
 
-    eprintln!("[INFO] [Provisioning] Validating image capabilities");
-    image.ensure_monitoring()?;
-
+    eprintln!("[INFO] [Provisioning] Image ID: {}", image.id);
+    eprintln!("[INFO] [Provisioning] Guest OS: {:?}", image.details.os);
+    eprintln!("[INFO] [Provisioning] Architecture: {}", image.details.architecture);
     eprintln!("[INFO] [Provisioning] Image capabilities: {:?}", image.capabilities);
-    eprintln!("[INFO] [Provisioning] Image supports guest monitoring");
+
+    eprintln!("[INFO] [Provisioning] Step 03: Resolving guest initialization mode");
+    eprintln!("[INFO] [Provisioning] Guest initialization: {:?}", request.guest_init);
 
     let driver = agent.driver();
-    let mut config = CloudInitConfig::new(id, request.name.clone(), request.ssh_public_key.clone());
 
-    config.guest_os = match image.details.os.to_ascii_lowercase().as_str() {
-        "ubuntu" => GuestOs::Ubuntu,
-        "debian" => GuestOs::Debian,
-        _ => anyhow::bail!("Unsupported Guest OS: {}", image.details.os),
-    };
-
-    config.packages = request.packages.clone();
-    ensure!(!monitoring.allow_host_loopback || driver.kind() == HypervisorType::VirtualBox, "Host loopback access requires VirtualBox");
-
-    config.guest_monitoring = Some(monitoring);
-
-    if let Some(tailcat) = &request.guest_tailcat {
-        eprintln!("[INFO] [Provisioning] Checking Tailcat image capability");
-        ensure!(image.capabilities.tailcat, "Image does not support Tailcat");
-        eprintln!("[INFO] [Provisioning] Preparing Tailcat configuration for VM {id}");
-        config.guest_tailcat = Some(tailcat.clone());
-    }
-    cloudinit::validate(&config)?;
-    eprintln!("[INFO] [Provisioning] Cloud-init configuration validated");
+    eprintln!("[INFO] [Provisioning] Step 04: Validating provisioning request");
 
     ensure!(image.details.architecture == "x86_64", "Unsupported image architecture");
+    ensure!(!image.details.os.trim().is_empty(), "Invalid Guest OS");
+    ensure!(!request.name.trim().is_empty() && request.name.len() <= 63, "Invalid VM name");
+    ensure!(!request.name.chars().any(char::is_control), "Invalid VM name");
+
+    if let Some(os_type) = &request.hardware.virtualbox_os_type {
+        ensure!(!os_type.is_empty() && os_type.len() <= 64, "Invalid VirtualBox OS type");
+        ensure!(os_type.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'), "Invalid VirtualBox OS type");
+    }
+
+    eprintln!("[INFO] [Provisioning] Firmware: {:?}", request.hardware.firmware);
+    eprintln!("[INFO] [Provisioning] Hardware compatibility: {}", request.hardware.compatible);
+
+    let config = if request.managed() {
+        eprintln!("[INFO] [Provisioning] Validating managed image capabilities");
+        image.ensure_monitoring()?;
+
+        let monitoring = monitoring.context("Missing guest monitoring configuration")?;
+        ensure!(!monitoring.allow_host_loopback || driver.kind() == HypervisorType::VirtualBox, "Host loopback access requires VirtualBox");
+
+        let mut config = CloudInitConfig::new(id, request.name.clone(), request.ssh_public_key.clone());
+        config.guest_os = image.details.os.trim().to_ascii_lowercase();
+        config.packages = request.packages.clone();
+        config.guest_monitoring = Some(monitoring);
+
+        eprintln!("[INFO] [Provisioning] Guest monitoring enabled");
+
+        if let Some(tailcat) = &request.guest_tailcat {
+            eprintln!("[INFO] [Provisioning] Checking Tailcat capability");
+            ensure!(image.capabilities.tailcat, "Image does not support Tailcat");
+            config.guest_tailcat = Some(tailcat.clone());
+            eprintln!("[INFO] [Provisioning] Guest Tailcat enabled");
+        } else {
+            eprintln!("[INFO] [Provisioning] Guest Tailcat disabled");
+        }
+
+        cloudinit::validate(&config)?;
+        eprintln!("[INFO] [Provisioning] Cloud-init configuration validated");
+
+        Some(config)
+    } else {
+        ensure!(request.ssh_public_key.is_empty(), "SSH key injection requires Cloud-init");
+        ensure!(request.packages.is_empty(), "Package installation requires Cloud-init");
+        ensure!(request.guest_tailcat.is_none(), "Tailcat initialization requires Cloud-init");
+
+        eprintln!("[INFO] [Provisioning] Direct boot mode enabled");
+        eprintln!("[WARN] [Provisioning] Automatic guest monitoring disabled");
+        eprintln!("[INFO] [Provisioning] Guest Tailcat disabled");
+
+        None
+    };
+
+    eprintln!("[INFO] [Provisioning] Validating requested resources");
     ensure!(storage::gib_to_bytes(request.resources.disk_gib)? >= image.virtual_size_bytes, "Requested disk is smaller than image");
 
     agent.check_resources(request.resources, None)?;
@@ -59,24 +94,25 @@ pub(super) fn validate(agent: &Agent, id: Uuid, request: &CreateVmRequest, monit
 
     eprintln!("[INFO] [Provisioning] Required disk space: {:.2} GiB", required as f64 / 1073741824.0);
     eprintln!("[INFO] [Provisioning] Available disk space: {:.2} GiB", available as f64 / 1073741824.0);
-
     storage::check_space(available, request.resources.disk_gib, format)?;
 
     eprintln!("[INFO] [Provisioning] Physical disk space validated");
-
     eprintln!("[INFO] [Provisioning] Checking Hypervisor");
     driver.check()?;
-    eprintln!("[INFO] [Provisioning] Hypervisor validated");
 
+    eprintln!("[INFO] [Provisioning] Hypervisor validated");
     eprintln!("[INFO] [Provisioning] Validating virtual network");
     validate_network(agent, request)?;
-    eprintln!("[INFO] [Provisioning] Virtual network validated");
 
+    eprintln!("[INFO] [Provisioning] Virtual network validated");
     eprintln!("[INFO] [Provisioning] Verifying source image");
+
     agent.verify_image(&request.image)?;
 
     eprintln!("[INFO] [Provisioning] Checking VM UUID");
     ensure!(driver.state(id)? == VmState::Missing, "VM UUID collision");
+
+    eprintln!("[INFO] [Provisioning] Provisioning request validated successfully");
 
     Ok(PreparedConfig {
         cloudinit: config,

@@ -10,7 +10,7 @@ use crate::resource::Resources;
 use crate::storage::DiskFormat;
 use crate::network::PortForwardRule;
 use crate::tools::Tools;
-use super::{Hypervisor, HypervisorType, VmState};
+use super::{Hypervisor, HypervisorType, VmState, VmHardware};
 
 pub struct VirtualBox {
     tools: Tools,
@@ -40,8 +40,8 @@ impl Hypervisor for VirtualBox {
         network::ensure_nat(&self.tools.vbox_manage()?)
     }
 
-    fn define(&self, id: Uuid, resources: Resources, disk: &Path, seed: &Path, dir: &Path) -> Result<()> {
-        machine::define(&self.tools.vbox_manage()?, id, resources, disk, seed, dir)
+    fn define(&self, id: Uuid, resources: Resources, disk: &Path, seed: Option<&Path>, dir: &Path, hardware: &VmHardware) -> Result<()> {
+        machine::define(&self.tools.vbox_manage()?, id, resources, disk, seed, dir, hardware)
     }
 
     fn state(&self, id: Uuid) -> Result<VmState> {

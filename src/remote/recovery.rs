@@ -55,8 +55,15 @@ pub(super) fn inspect(runtime: &Runtime, command: &RemoteCommand, duration: u64)
                 let same_request = serde_json::to_value(&vm.record.request)? == serde_json::to_value(&payload.request)?;
                 let disk = directory.join(agent.driver().disk_format().file_name());
                 let seed = directory.join("seed.iso");
+                let seed_valid = !vm.record.request.managed() || seed.is_file();
 
-                if vm.record.provisioning_complete && same_request && disk.is_file() && seed.is_file() && matches!(vm.state, VmState::Running | VmState::Stopped) {
+                eprintln!("[INFO] [Remote/Recovery] Guest initialization: {:?}", vm.record.request.guest_init);
+                eprintln!("[INFO] [Remote/Recovery] Request matches: {same_request}");
+                eprintln!("[INFO] [Remote/Recovery] Disk available: {}", disk.is_file());
+                eprintln!("[INFO] [Remote/Recovery] Guest configuration valid: {seed_valid}");
+
+                if vm.record.provisioning_complete && same_request && disk.is_file() && seed_valid && matches!(vm.state, VmState::Running | VmState::Stopped) {
+                    eprintln!("[INFO] [Remote/Recovery] VM {id} provisioning verified");
                     return Ok(Some(CommandResult::succeeded(vm, duration)?));
                 }
             }

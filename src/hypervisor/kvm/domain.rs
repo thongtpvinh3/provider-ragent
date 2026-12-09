@@ -4,6 +4,7 @@ use uuid::Uuid;
 use xmltree::{Element, XMLNode};
 use crate::command::path;
 use crate::resource::Resources;
+use crate::hypervisor::{Firmware, VmHardware};
 
 /* Chuyển đổi ký tự đặc biệt để đảm bảo XML hợp lệ */
 fn escape(value: &str) -> String {
@@ -11,9 +12,41 @@ fn escape(value: &str) -> String {
 }
 
 /* Sinh Domain XML từ cấu hình VM */
-pub(super) fn generate(id: Uuid, resources: Resources, disk: &Path, seed: &Path) -> Result<String> {
+pub(super) fn generate(id: Uuid, resources: Resources, disk: &Path, seed: Option<&Path>, hardware: &VmHardware) -> Result<String> {
     let disk = escape(path(disk)?);
-    let seed = escape(path(seed)?);
+
+    let os = match hardware.firmware {
+        Firmware::Bios => "<os>",
+        Firmware::Uefi => r#"<os firmware="efi">"#,
+    };
+
+    let (disk_device, disk_bus, nic, cdrom_device) = if hardware.compatible {
+        ("sda", "sata", "e1000", "sdb")
+    } else {
+        ("vda", "virtio", "virtio", "sda")
+    };
+
+    let cdrom = match seed {
+        Some(seed) => format!(r#"
+        <disk type="file" device="cdrom">
+            <driver name="qemu" type="raw"/>
+            <source file="{}"/>
+            <target dev="{cdrom_device}" bus="sata"/>
+            <readonly/>
+        </disk>"#, escape(path(seed)?)),
+        None => String::new(),
+    };
+
+    let graphics = if hardware.compatible {
+        r#"<graphics type="vnc" autoport="yes" listen="127.0.0.1"/>"#
+    } else {
+        ""
+    };
+
+    eprintln!("[INFO] [Hypervisor/KVM] Firmware: {:?}", hardware.firmware);
+    eprintln!("[INFO] [Hypervisor/KVM] Disk controller: {disk_bus}");
+    eprintln!("[INFO] [Hypervisor/KVM] Network adapter: {nic}");
+    eprintln!("[INFO] [Hypervisor/KVM] Seed ISO: {}", if seed.is_some() { "enabled" } else { "disabled" });
 
     Ok(format!(r#"
 <domain type="kvm">
@@ -22,7 +55,7 @@ pub(super) fn generate(id: Uuid, resources: Resources, disk: &Path, seed: &Path)
     <memory unit="MiB">{memory}</memory>
     <currentMemory unit="MiB">{memory}</currentMemory>
     <vcpu placement="static">{vcpus}</vcpu>
-    <os>
+    {os}
         <type arch="x86_64" machine="q35">hvm</type>
         <boot dev="hd"/>
     </os>
@@ -34,17 +67,11 @@ pub(super) fn generate(id: Uuid, resources: Resources, disk: &Path, seed: &Path)
         <disk type="file" device="disk">
             <driver name="qemu" type="qcow2"/>
             <source file="{disk}"/>
-            <target dev="vda" bus="virtio"/>
-        </disk>
-        <disk type="file" device="cdrom">
-            <driver name="qemu" type="raw"/>
-            <source file="{seed}"/>
-            <target dev="sda" bus="sata"/>
-            <readonly/>
-        </disk>
+            <target dev="{disk_device}" bus="{disk_bus}"/>
+        </disk>{cdrom}
         <interface type="network">
             <source network="default"/>
-            <model type="virtio"/>
+            <model type="{nic}"/>
         </interface>
         <serial type="pty">
             <target port="0"/>
@@ -52,6 +79,7 @@ pub(super) fn generate(id: Uuid, resources: Resources, disk: &Path, seed: &Path)
         <console type="pty">
             <target type="serial" port="0"/>
         </console>
+        {graphics}
     </devices>
 </domain>
 "#, memory = resources.memory_mib, vcpus = resources.vcpus))

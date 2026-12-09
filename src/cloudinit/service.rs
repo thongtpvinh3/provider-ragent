@@ -8,7 +8,11 @@ use super::model::{CloudInitConfig, CloudInitFiles};
 /* sinh nội dung cấu hình */
 pub fn render(config: &CloudInitConfig) -> Result<CloudInitFiles> {
     eprintln!("[INFO] [CloudInit] Validating configuration for VM {}", config.instance_id);
+    eprintln!("[INFO] [CloudInit] Guest OS: {:?}", config.guest_os);
+
     validation::validate(config)?;
+
+    eprintln!("[INFO] [CloudInit] Generating Guest configuration");
 
     let files = CloudInitFiles {
         metadata: metadata::generate(config).context("Cannot generate meta-data")?,
@@ -16,10 +20,10 @@ pub fn render(config: &CloudInitConfig) -> Result<CloudInitFiles> {
         network_config: network::generate(&config.network).context("Cannot generate network-config")?,
     };
 
-    eprintln!("[INFO] [CloudInit] Configuration generated");
     eprintln!("[INFO] [CloudInit] Guest monitoring: {}", if config.guest_monitoring.is_some() { "enabled" } else { "disabled" });
     eprintln!("[INFO] [CloudInit] Guest Tailcat: {}", if config.guest_tailcat.is_some() { "enabled" } else { "disabled" });
     eprintln!("[INFO] [CloudInit] Custom network configuration: {}", if files.network_config.is_some() { "enabled" } else { "disabled" });
+    eprintln!("[INFO] [CloudInit] Configuration generated successfully");
 
     Ok(files)
 }
