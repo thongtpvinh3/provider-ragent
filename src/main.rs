@@ -180,7 +180,11 @@ fn execute(args: &[&str]) -> Result<()> {
 
         ["vm", "create", file] => {
             let request: CreateVmRequest = read_json(file)?;
-            let monitoring = runtime.config.guest_monitoring(&runtime.data_dir)?;
+            let monitoring = if request.managed() {
+                Some(runtime.config.guest_monitoring(&runtime.data_dir)?)
+            } else {
+                None
+            };
             print(provisioning::create(&mut agent, request, monitoring)?)
         }
 

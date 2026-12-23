@@ -9,6 +9,6 @@ mod inventory;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub use model::{CreateVmRequest, VmRecord, VirtualMachine};
+pub use model::{CreateVmRequest, GuestInit, VmRecord, VirtualMachine};
 pub use service::Agent;
 pub(crate) use inventory::Inventory;

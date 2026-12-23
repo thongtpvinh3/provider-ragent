@@ -8,12 +8,11 @@ use crate::command::{CommandInterrupted, RecoveryRequired};
 use crate::hypervisor::VmState;
 use super::{validation, rollback};
 
-pub fn create(agent: &mut Agent, request: CreateVmRequest, monitoring: GuestMonitoringConfig) -> Result<VirtualMachine> {
+pub fn create(agent: &mut Agent, request: CreateVmRequest, monitoring: Option<GuestMonitoringConfig>) -> Result<VirtualMachine> {
     create_with_id(agent, Uuid::new_v4(), request, monitoring)
 }
 
-
-pub fn create_with_id(agent: &mut Agent, id: Uuid, request: CreateVmRequest, monitoring: GuestMonitoringConfig) -> Result<VirtualMachine> {
+pub fn create_with_id(agent: &mut Agent, id: Uuid, request: CreateVmRequest, monitoring: Option<GuestMonitoringConfig>) -> Result<VirtualMachine> {
     let started = Instant::now();
 
     eprintln!("[INFO] [Provisioning] Initializing VM provisioning");
@@ -24,16 +23,12 @@ pub fn create_with_id(agent: &mut Agent, id: Uuid, request: CreateVmRequest, mon
     ensure!(!id.is_nil(), "Invalid VM ID");
 
     let qemu = agent.tools().qemu_img()?;
-    let iso = agent.tools().iso_generator()?;
-
-    eprintln!("[INFO] [Provisioning] Validating provisioning request");
-
     let config = validation::validate(agent, id, &request, monitoring)?;
 
-    eprintln!("[INFO] [Provisioning] Provisioning request validated");
-    eprintln!("[INFO] [Provisioning] Preparing virtual network");
-
+    eprintln!("[INFO] [Provisioning] Step 05: Preparing virtual network");
     network::prepare(agent.driver(), request.network)?;
+
+    eprintln!("[INFO] [Provisioning] Virtual network prepared");
 
     let mut record = VmRecord {
         id,
@@ -41,39 +36,46 @@ pub fn create_with_id(agent: &mut Agent, id: Uuid, request: CreateVmRequest, mon
         provisioning_complete: false,
     };
 
-    eprintln!("[INFO] [Provisioning] Creating VM record");
-
+    eprintln!("[INFO] [Provisioning] Step 06: Creating VM record");
     let dir = agent.repository().create(&record)?;
     let mut hypervisor_started = false;
-
     let result = (|| -> Result<VmState> {
-        eprintln!("[INFO] [Provisioning] Preparing Cloud-init Seed ISO");
-        let seed = cloudinit::prepare(&iso, &dir, &config.cloudinit)?;
+        eprintln!("[INFO] [Provisioning] Step 07: Preparing guest configuration");
 
-        eprintln!("[INFO] [Provisioning] Preparing virtual disk");
+        let seed = if let Some(guest_config) = &config.cloudinit {
+            let iso = agent.tools().iso_generator()?;
+            Some(cloudinit::prepare(&iso, &dir, guest_config)?)
+        } else {
+            eprintln!("[INFO] [Provisioning] Direct boot mode: Seed ISO skipped");
+            None
+        };
+
+        eprintln!("[INFO] [Provisioning] Step 08: Preparing virtual disk");
         let disk = storage::prepare(&qemu, &config.source, &dir, record.request.resources.disk_gib, config.format)?;
 
-        eprintln!("[INFO] [Provisioning] Defining VM on Hypervisor");
+        eprintln!("[INFO] [Provisioning] Virtual disk prepared");
+        eprintln!("[INFO] [Provisioning] Step 09: Defining VM on Hypervisor");
         hypervisor_started = true;
+        agent.driver().define(id, record.request.resources, &disk, seed.as_deref(), &dir, &record.request.hardware)?;
 
-        agent.driver().define(id, record.request.resources, &disk, &seed, &dir)?;
-
-        if config.cloudinit.guest_monitoring.as_ref().is_some_and(|value| value.allow_host_loopback) {
+        eprintln!("[INFO] [Provisioning] VM defined successfully");
+        eprintln!("[INFO] [Provisioning] Step 10: Configuring VM connectivity");
+        if config.cloudinit.as_ref().and_then(|value| value.guest_monitoring.as_ref()).is_some_and(|value| value.allow_host_loopback) {
             eprintln!("[INFO] [Provisioning] Enabling host loopback access");
             agent.driver().enable_host_loopback(id)?;
         }
-
         for rule in &record.request.port_forwards {
             eprintln!("[INFO] [Provisioning] Configuring forwarding {}:{} -> {}", rule.host_ip, rule.host_port, rule.guest_port);
             network::add(agent.driver(), id, rule)?;
         }
 
-        eprintln!("[INFO] [Provisioning] Verifying VM state");
-
+        eprintln!("[INFO] [Provisioning] VM connectivity configured");
+        eprintln!("[INFO] [Provisioning] Step 11: Verifying VM state");
         let state = agent.driver().state(id)?;
-        ensure!(state == VmState::Stopped, "Unexpected VM state: {state:?}");
 
-        eprintln!("[INFO] [Provisioning] Committing VM record");
+        ensure!(state == VmState::Stopped, "Unexpected VM state: {state:?}");
+        eprintln!("[INFO] [Provisioning] VM state verified: {state:?}");
+        eprintln!("[INFO] [Provisioning] Step 12: Committing VM record");
 
         record.provisioning_complete = true;
         agent.repository().save(&record)?;

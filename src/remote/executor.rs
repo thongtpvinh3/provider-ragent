@@ -80,7 +80,11 @@ fn dispatch(runtime: &Runtime, command: &RemoteCommand, action: CommandAction) -
         }),
         CommandAction::CreateVm => handle(command, true, |payload: CreateVmPayload| {
             let mut agent = Agent::open(runtime)?;
-            let monitoring = runtime.config.guest_monitoring(&runtime.data_dir)?;
+            let monitoring = if payload.request.managed() {
+                Some(runtime.config.guest_monitoring(&runtime.data_dir)?)
+            } else {
+                None
+            };
             provisioning::create_with_id(&mut agent, payload.vm_id, payload.request, monitoring)
         }),
     }

@@ -30,7 +30,7 @@ impl Hypervisor for MockDriver {
         Ok(())
     }
 
-    fn define(&self, _: Uuid, _: Resources, _: &Path, _: &Path, _: &Path) -> Result<()> {
+    fn define(&self, _: Uuid, _: Resources, _: &Path, _: Option<&Path>, _: &Path, _: &crate::hypervisor::VmHardware) -> Result<()> {
         bail!("Not implemented in mock")
     }
 
@@ -71,6 +71,8 @@ pub(crate) fn setup(state: VmState, complete: bool) -> (tempfile::TempDir, Agent
         image: "ubuntu-24".into(),
         resources: Resources { vcpus: 2, memory_mib: 1024, disk_gib: 10 },
         ssh_public_key: "test".into(),
+        guest_init: Default::default(),
+        hardware: Default::default(),
         network: Default::default(),
         packages: Vec::new(),
         port_forwards: Vec::new(),
@@ -317,4 +319,47 @@ fn test_inventory_invalid_image() {
     fs::write(dir.join("metadata.json"), "invalid json").unwrap();
 
     assert!(read_inventory(&agent).is_err());
+}
+
+#[test]
+fn test_legacy_create_request() {
+    let request: CreateVmRequest = serde_json::from_value(serde_json::json!({
+        "name": "worker",
+        "image": "ubuntu-24",
+        "resources": {
+            "vcpus": 2,
+            "memory_mib": 2048,
+            "disk_gib": 20
+        },
+        "ssh_public_key": "test"
+    })).unwrap();
+
+    assert!(request.managed());
+    assert_eq!(request.hardware.firmware, crate::hypervisor::Firmware::Bios);
+    assert!(!request.hardware.compatible);
+    assert!(request.guest_tailcat.is_none());
+}
+
+#[test]
+fn test_direct_boot_request() {
+    let request: CreateVmRequest = serde_json::from_value(serde_json::json!({
+        "name": "windows-worker",
+        "image": "windows-server",
+        "guest_init": "none",
+        "hardware": {
+            "firmware": "uefi",
+            "compatible": true
+        },
+        "resources": {
+            "vcpus": 4,
+            "memory_mib": 4096,
+            "disk_gib": 80
+        }
+    })).unwrap();
+
+    assert!(!request.managed());
+    assert!(request.ssh_public_key.is_empty());
+    assert_eq!(request.hardware.firmware, crate::hypervisor::Firmware::Uefi);
+    assert!(request.hardware.compatible);
+    assert!(request.guest_tailcat.is_none());
 }

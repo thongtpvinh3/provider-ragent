@@ -151,24 +151,36 @@ fn initialize_environment(runtime: &Runtime) -> Result<()> {
         }
         eprintln!("[INFO] [Runtime] Image synchronization completed");
     }
-    eprintln!("[INFO] [Runtime] Checking available Golden Images");
+    eprintln!("[INFO] [Runtime] Checking available images");
     let images = agent.list_images()?;
-    let mut available = 0;
+    let mut managed = 0;
+    let mut direct_only = 0;
+    let mut tailcat = 0;
     for image in images {
+        eprintln!("[INFO] [Runtime] Image: {}, Guest OS: {:?}", image.id, image.details.os);
         if image.capabilities.supports_monitoring() {
-            eprintln!("[INFO] [Runtime] Golden Image {} is available", image.id);
-            available += 1;
+            eprintln!("[INFO] [Runtime] Managed provisioning supported");
+            managed += 1;
+
+            if image.capabilities.tailcat {
+                eprintln!("[INFO] [Runtime] Tailcat supported");
+                tailcat += 1;
+            }
         } else {
-            eprintln!("[WARN] [Runtime] Image {} does not support required guest monitoring", image.id);
+            eprintln!("[INFO] [Runtime] Direct boot only");
+            direct_only += 1;
         }
     }
-    if available == 0 {
-        eprintln!("[WARN] [Runtime] No supported Golden Images available");
+
+    eprintln!("[INFO] [Runtime] Managed image candidates: {managed}");
+    eprintln!("[INFO] [Runtime] Direct boot only candidates: {direct_only}");
+    eprintln!("[INFO] [Runtime] Tailcat image candidates: {tailcat}");
+    eprintln!("[INFO] [Runtime] Total available images: {}", managed + direct_only);
+    if managed == 0 {
+        eprintln!("[WARN] [Runtime] No Golden Images with guest monitoring available");
     }
 
-    eprintln!("[INFO] [Runtime] Available Golden Images: {available}");
     eprintln!("[INFO] [Runtime] Checking guest monitoring configuration");
-
     runtime.config.guest_monitoring(&runtime.data_dir)?;
 
     eprintln!("[INFO] [Runtime] Guest monitoring configuration loaded");
