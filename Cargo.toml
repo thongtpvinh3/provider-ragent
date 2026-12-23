@@ -15,6 +15,8 @@ xmltree = "0.11"
 sha2 = "0.10"
 ssh-key = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+# WebSocket tới Agent Gateway (đồng bộ, cùng rustls + webpki-roots như reqwest)
+tungstenite = { version = "0.30", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 prost = "0.13"
 snap = "1"
 

@@ -7,15 +7,18 @@ use super::client::{RemoteClient, REQUEST_TIMEOUT};
 use super::model::{CommandAction, CommandResult, CommandStatus, ErrorCode};
 use super::journal::{Journal, Pending};
 use super::recovery;
+use super::notify::Notifier;
 
 const POLL_INTERVAL: u64 = 1;
+/* Đang có WebSocket của gateway: command mới được báo ngay, chỉ hỏi định kỳ để phòng mất thông báo */
+const FALLBACK_POLL_INTERVAL: u64 = 30;
 const RECOVERY_INTERVAL: u64 = 5;
 
 pub fn run(runtime: &Runtime) -> Result<()> {
-    run_with_state(runtime, &Mutex::new(None), || true)
+    run_with_state(runtime, &Mutex::new(None), || true, &Notifier::new())
 }
 
-pub(super) fn run_with_state(runtime: &Runtime, current_command: &Mutex<Option<Uuid>>, can_claim: impl Fn() -> bool) -> Result<()> {
+pub(super) fn run_with_state(runtime: &Runtime, current_command: &Mutex<Option<Uuid>>, can_claim: impl Fn() -> bool, notifier: &Notifier) -> Result<()> {
     let identity = identity::load(&runtime.data_dir)?;
     let path = runtime.data_dir.join("registration/commands.lock");
 
@@ -47,7 +50,9 @@ pub(super) fn run_with_state(runtime: &Runtime, current_command: &Mutex<Option<U
                         eprintln!("[INFO] [Remote/Polling] Received command {}", command.command_id);
                         journal.received(&command)?;
                     }
-                    None => thread::sleep(Duration::from_secs(POLL_INTERVAL)),
+                    None => {
+                        notifier.wait(Duration::from_secs(POLL_INTERVAL), Duration::from_secs(FALLBACK_POLL_INTERVAL));
+                    }
                 }
             }
             Pending::Received(command) => {

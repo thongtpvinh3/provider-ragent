@@ -1,4 +1,4 @@
-use super::{client, identity, polling, registration, heartbeat};
+use super::{client, identity, polling, registration, heartbeat, notify};
 use crate::{bootstrap::Runtime, compute::Agent, monitoring};
 use anyhow::{ensure, Context, Result};
 use std::{fs::OpenOptions, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, thread::{self, JoinHandle}, time::Duration};
@@ -32,10 +32,12 @@ pub fn run(runtime: &Runtime) -> Result<()> {
 
     let current_command = Arc::new(Mutex::new(None));
     let ready = Arc::new(AtomicBool::new(false));
+    let notifier = notify::Notifier::new();
 
     let mut monitoring_worker = None;
     let mut heartbeat_worker = None;
     let mut command_worker = None;
+    let mut notify_worker = None;
 
     eprintln!("[INFO] [Runtime] Starting Worker Supervisor");
 
@@ -52,12 +54,18 @@ pub fn run(runtime: &Runtime) -> Result<()> {
             heartbeat::start(runtime, current_command.clone(), ready.clone())
         });
 
+        // WebSocket tới Agent Gateway: báo command mới để Command Worker claim ngay
+        supervise("Notify", &mut notify_worker, || {
+            notify::start(runtime, notifier.clone())
+        });
+
         supervise("Command", &mut command_worker, || {
             let runtime = runtime.clone();
             let current_command = current_command.clone();
             let ready = ready.clone();
+            let notifier = notifier.clone();
             Ok(thread::Builder::new().name("commands".into()).spawn(move || {
-                let result = polling::run_with_state(&runtime, &current_command, || ready.load(Ordering::Acquire));
+                let result = polling::run_with_state(&runtime, &current_command, || ready.load(Ordering::Acquire), &notifier);
                 if let Err(error) = &result {
                     eprintln!("[ERROR] [Remote/Polling] Worker failed: {error:#}");
                 }

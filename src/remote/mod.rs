@@ -10,6 +10,7 @@ mod polling;
 mod executor;
 mod journal;
 mod runtime;
+mod notify;
 
 #[cfg(test)]
 mod tests;
