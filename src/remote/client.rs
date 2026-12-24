@@ -1,7 +1,7 @@
 use anyhow::{ensure, Context, Result};
 use reqwest::{blocking::{Client, Response}, redirect::Policy, StatusCode, Url};
 use serde::{de::DeserializeOwned, Serialize};
-use std::{io::Read, time::{Duration, Instant}};
+use std::{io::Read, sync::Mutex, time::{Duration, Instant}};
 use uuid::Uuid;
 use super::error::{HttpError, TransportError};
 use super::model::*;
@@ -13,11 +13,29 @@ const CONNECT_TIMEOUT: u64 = 5;
 const SMALL_RESPONSE_LIMIT: usize = 16 * 1024;
 const COMMAND_RESPONSE_LIMIT: usize = 1024 * 1024;
 
+/* Server không bật Agent Gateway (POST /session trả 404): dùng access token, hỏi lại sau khoảng này */
+const LEGACY_RECHECK: Duration = Duration::from_secs(600);
+/* Đổi JWT mới trước khi hết hạn chừng này */
+const SESSION_REFRESH_MARGIN: u64 = 60;
+
+/***
+   Phiên xác thực với Control Plane:
+   - Jwt: đi qua Agent Gateway, dùng JWT ngắn hạn đổi từ access token ở POST /session
+   - Legacy: server không có gateway, gọi thẳng bằng access token dài hạn như cũ
+*/
+#[derive(Clone)]
+enum Session {
+    None,
+    Jwt { token: String, refresh_at: Instant },
+    Legacy { until: Instant },
+}
+
 pub struct RemoteClient {
     client: Client,
     server: String,
     token: String,
     timeout: u64,
+    session: Mutex<Session>,
 }
 
 impl RemoteClient {
@@ -33,13 +51,14 @@ impl RemoteClient {
             .no_proxy()
             .build()?;
 
-        Ok(Self { client, server: server.to_string(), token: token.to_string(), timeout })
+        Ok(Self { client, server: server.to_string(), token: token.to_string(), timeout, session: Mutex::new(Session::None) })
     }
 
-    fn post(&self, action: &str, payload: &impl Serialize) -> Result<Response> {
+    /* Gửi request bằng token cho trước (register, session dùng thẳng enrollment/access token) */
+    fn send(&self, action: &str, token: &str, payload: &impl Serialize) -> Result<Response> {
         let url = endpoint(&self.server, action)?;
         let response = self.client.post(url)
-            .bearer_auth(&self.token)
+            .bearer_auth(token)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
             .body(serde_json::to_vec(payload)?)
@@ -48,13 +67,91 @@ impl RemoteClient {
         Ok(response)
     }
 
+    /* Gửi request đã xác thực: JWT qua gateway, hoặc access token ở chế độ cũ. JWT bị từ chối thì đổi JWT mới và thử lại 1 lần */
+    fn post(&self, action: &str, payload: &impl Serialize) -> Result<Response> {
+        let (token, jwt) = self.authorization()?;
+        let response = self.send(action, &token, payload)?;
+
+        if jwt && response.status() == StatusCode::UNAUTHORIZED {
+            eprintln!("[WARN] [Remote/HTTP] Session rejected, requesting a new session");
+            self.reset_session();
+            let (token, _) = self.authorization()?;
+            return self.send(action, &token, payload);
+        }
+
+        Ok(response)
+    }
+
+    /* Token dùng cho request hiện tại; true nếu là JWT của gateway */
+    fn authorization(&self) -> Result<(String, bool)> {
+        let now = Instant::now();
+        let current = self.session.lock().unwrap_or_else(|error| error.into_inner()).clone();
+
+        match current {
+            Session::Jwt { token, refresh_at } if now < refresh_at => return Ok((token, true)),
+            Session::Legacy { until } if now < until => return Ok((self.token.clone(), false)),
+            _ => {}
+        }
+
+        let session = self.open_session()?;
+        let result = match &session {
+            Session::Jwt { token, .. } => (token.clone(), true),
+            _ => (self.token.clone(), false),
+        };
+
+        *self.session.lock().unwrap_or_else(|error| error.into_inner()) = session;
+
+        Ok(result)
+    }
+
+    /* POST /session: đổi access token lấy JWT. 404 = server không bật gateway */
+    fn open_session(&self) -> Result<Session> {
+        let response = self.send("session", &self.token, &EmptyPayload {})?;
+
+        if response.status() == StatusCode::NOT_FOUND {
+            eprintln!("[INFO] [Remote/HTTP] Agent Gateway not enabled, using direct access token");
+            return Ok(Session::Legacy { until: Instant::now() + LEGACY_RECHECK });
+        }
+
+        let response = expect_status(response, StatusCode::OK)?;
+        let session: SessionResponse = read_json(response, SMALL_RESPONSE_LIMIT)?;
+
+        validate_token(&session.access_token)?;
+        ensure!(session.expires_in > 0, "Invalid session lifetime");
+
+        let lifetime = session.expires_in.saturating_sub(SESSION_REFRESH_MARGIN).max(session.expires_in / 2);
+
+        eprintln!("[INFO] [Remote/HTTP] Gateway session opened, expires in {}s", session.expires_in);
+
+        Ok(Session::Jwt { token: session.access_token, refresh_at: Instant::now() + Duration::from_secs(lifetime) })
+    }
+
+    fn reset_session(&self) {
+        *self.session.lock().unwrap_or_else(|error| error.into_inner()) = Session::None;
+    }
+
+    /* JWT cho WebSocket của gateway; None nếu server không dùng gateway */
+    pub fn gateway_token(&self) -> Result<Option<String>> {
+        let (token, jwt) = self.authorization()?;
+        Ok(jwt.then_some(token))
+    }
+
+    /* Bỏ JWT hiện tại (WebSocket bị từ chối 401) để lần sau đổi JWT mới */
+    pub fn invalidate_session(&self) {
+        self.reset_session();
+    }
+
+    pub fn server(&self) -> &str {
+        &self.server
+    }
+
     pub fn register(&self, request: &RegistrationRequest) -> Result<RegistrationResponse> {
         let url = endpoint(&self.server, "register")?;
         eprintln!("[INFO] [Remote/HTTP] POST {url}");
         eprintln!("[INFO] [Remote/HTTP] Registration timeout: {}s", self.timeout);
 
         let started = Instant::now();
-        let response = self.post("register", request).context("Cannot register with Control Plane")?;
+        let response = self.send("register", &self.token, request).context("Cannot register with Control Plane")?;
 
         eprintln!("[INFO] [Remote/HTTP] Received HTTP {} in {} ms", response.status(), started.elapsed().as_millis());
         let response = expect_status(response, StatusCode::CREATED)?;

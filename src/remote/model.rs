@@ -25,6 +25,13 @@ pub struct RegistrationResponse {
     pub access_token: String,
 }
 
+/* JWT ngắn hạn cấp ở POST /session khi đi qua Agent Gateway */
+#[derive(Deserialize)]
+pub struct SessionResponse {
+    pub access_token: String,
+    pub expires_in: u64,
+}
+
 /* Danh tính Provider */
 #[derive(Serialize, Deserialize)]
 pub(super) struct Identity {
